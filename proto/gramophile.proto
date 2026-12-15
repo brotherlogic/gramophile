@@ -41,6 +41,8 @@ message PrintMove {
     bool printed = 7;
     string print_id = 8;
     PrintMoveType type = 9;
+    string label = 10;
+    repeated int64 grouped_iids = 11;
 }
 
 message Location {
