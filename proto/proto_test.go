@@ -437,4 +437,102 @@ func TestStoredUserSaleSyncActiveTime(t *testing.T) {
 	}
 }
 
+func TestPrintMoveLabelAndGroupedIids(t *testing.T) {
+	tests := []struct {
+		name        string
+		label       string
+		groupedIids []int64
+		iid         int64
+		index       int64
+	}{
+		{
+			name:        "mixed casing",
+			label:       "Blue Note Records",
+			groupedIids: []int64{101, 205, 309},
+			iid:         0,
+			index:       42,
+		},
+		{
+			name:        "punctuation",
+			label:       "Sub Pop Records, Inc. (USA) & Co.",
+			groupedIids: []int64{101, 205, 309},
+			iid:         0,
+			index:       42,
+		},
+		{
+			name:        "non-ASCII characters",
+			label:       "Éditions Mego — Café Musique (日本盤)",
+			groupedIids: []int64{101, 205, 309},
+			iid:         0,
+			index:       42,
+		},
+		{
+			name:        "backward-compatible single-record shuffle",
+			label:       "",
+			groupedIids: nil,
+			iid:         555,
+			index:       7,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			move := &PrintMove{
+				Iid:         tc.iid,
+				Index:       tc.index,
+				Type:        PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE,
+				Label:       tc.label,
+				GroupedIids: tc.groupedIids,
+			}
+
+			if move.GetLabel() != tc.label {
+				t.Errorf("Expected Label %q, got %q", tc.label, move.GetLabel())
+			}
+			if move.GetType() != PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE {
+				t.Errorf("Expected Type PRINT_MOVE_TYPE_SHUFFLE, got %v", move.GetType())
+			}
+			if len(move.GetGroupedIids()) != len(tc.groupedIids) {
+				t.Fatalf("Expected %d GroupedIids, got %d", len(tc.groupedIids), len(move.GetGroupedIids()))
+			}
+			for i, want := range tc.groupedIids {
+				if move.GetGroupedIids()[i] != want {
+					t.Errorf("Expected GroupedIids[%d] == %d, got %d", i, want, move.GetGroupedIids()[i])
+				}
+			}
+
+			data, err := protov2.Marshal(move)
+			if err != nil {
+				t.Fatalf("Failed to marshal PrintMove: %v", err)
+			}
+
+			unmarshaled := &PrintMove{}
+			if err := protov2.Unmarshal(data, unmarshaled); err != nil {
+				t.Fatalf("Failed to unmarshal PrintMove: %v", err)
+			}
+
+			if unmarshaled.GetType() != PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE {
+				t.Errorf("Unmarshaled Type mismatch: expected PRINT_MOVE_TYPE_SHUFFLE, got %v", unmarshaled.GetType())
+			}
+			if unmarshaled.GetIid() != tc.iid {
+				t.Errorf("Unmarshaled Iid mismatch: expected %d, got %d", tc.iid, unmarshaled.GetIid())
+			}
+			if unmarshaled.GetIndex() != tc.index {
+				t.Errorf("Unmarshaled Index mismatch: expected %d, got %d", tc.index, unmarshaled.GetIndex())
+			}
+			if unmarshaled.GetLabel() != tc.label {
+				t.Errorf("Unmarshaled Label mismatch: expected %q, got %q", tc.label, unmarshaled.GetLabel())
+			}
+			if len(unmarshaled.GetGroupedIids()) != len(tc.groupedIids) {
+				t.Fatalf("Unmarshaled GroupedIids length mismatch: expected %d, got %d", len(tc.groupedIids), len(unmarshaled.GetGroupedIids()))
+			}
+			for i, want := range tc.groupedIids {
+				if unmarshaled.GetGroupedIids()[i] != want {
+					t.Errorf("Unmarshaled GroupedIids[%d] mismatch: expected %d, got %d", i, want, unmarshaled.GetGroupedIids()[i])
+				}
+			}
+		})
+	}
+}
+
+
 
