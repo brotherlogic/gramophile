@@ -126,6 +126,7 @@ Current Go version: 1.26.2
 - Per-Org Mean Imputation for Sale Candidate Package Score: Computes the per-organization `float64` mean of `package_score` across scored records in `GetSaleCandidate` (`server/getrecord.go`), imputing unset (`0`) package scores with the org mean (falling back to `0.0` when no records are scored) so unscored high-rated records do not outrank explicitly low-scored candidates.
 - PrintMove Grouped Label Shuffle Schema: Extends `PrintMove` in `proto/gramophile.proto` with `label` (field 10) and `repeated grouped_iids` (field 11) fields and regenerated Go protobuf bindings to support grouped label shuffle receipts.
 - AuthCheck Interceptor Onboarding Exemption & Waitlist Gating: Fixes `Server.AuthCheck` (`server/server.go`) to exempt unauthenticated `GetURL` and `GetLogin` requests, allow authenticated non-live users to poll `GetUser` and `GetState` during onboarding sync and waitlist waiting, and reject unauthenticated or non-`USER_STATE_LIVE` requests to protected RPCs with `codes.Unauthenticated`.
+- gramclient Package: Adds `gramclient/`, the single source of truth for the default public gRPC host (`gramophile-grpc.brotherlogic-backend.com:443`), `GRAMOPHILE_HOST` override parsing (`Host()`, scheme-free, defaults to port 443), verified-TLS dialing via `grpc.NewClient` (`NewClient()`, system roots, TLS 1.2+, no plaintext/insecure fallback) and `DescribeError` for clear TLS handshake failures. Not yet used by the TUI or CLI.
 
 
 ## TUI (Terminal User Interface)
