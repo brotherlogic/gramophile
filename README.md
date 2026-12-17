@@ -126,6 +126,7 @@ Current Go version: 1.26.2
 - Per-Org Mean Imputation for Sale Candidate Package Score: Computes the per-organization `float64` mean of `package_score` across scored records in `GetSaleCandidate` (`server/getrecord.go`), imputing unset (`0`) package scores with the org mean (falling back to `0.0` when no records are scored) so unscored high-rated records do not outrank explicitly low-scored candidates.
 - PrintMove Grouped Label Shuffle Schema: Extends `PrintMove` in `proto/gramophile.proto` with `label` (field 10) and `repeated grouped_iids` (field 11) fields and regenerated Go protobuf bindings to support grouped label shuffle receipts.
 - AuthCheck Interceptor Onboarding Exemption & Waitlist Gating: Fixes `Server.AuthCheck` (`server/server.go`) to exempt unauthenticated `GetURL` and `GetLogin` requests, allow authenticated non-live users to poll `GetUser` and `GetState` during onboarding sync and waitlist waiting, and reject unauthenticated or non-`USER_STATE_LIVE` requests to protected RPCs with `codes.Unauthenticated`.
+- Grouped Label Shuffle Receipt Rendering: Updates `buildRepresentation` in `validatorlogic/moveprinter.go` to render grouped `PRINT_MOVE_TYPE_SHUFFLE` moves with non-empty `Label` in the grouped `Label:` / `Label Move:` receipt format while preserving single-record receipt rendering and atomic print/retry semantics.
 
 
 ## TUI (Terminal User Interface)
