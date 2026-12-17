@@ -10,10 +10,9 @@ import (
 
 	"github.com/brotherlogic/goserver/utils"
 	"github.com/golang/protobuf/proto"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/brotherlogic/gramophile/gramclient"
 	pbg "github.com/brotherlogic/gramophile/proto"
 	pbro "github.com/brotherlogic/recordsorganiser/proto"
 
@@ -106,10 +105,11 @@ func getDiff(ctx context.Context) (string, error) {
 
 	//fmt.Printf("Found %v records in %v\n", len(records.GetLocations()[0].GetReleasesLocation()), os.Args[1])
 
-	conn2, err := grpc.Dial("gramophile-grpc.brotherlogic-backend.com:80", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn2, _, err := gramclient.NewClient()
 	if err != nil {
-		log.Fatalf("unable to dial gramophile: %w", err)
+		log.Fatalf("unable to dial gramophile: %v", err)
 	}
+	defer conn2.Close()
 	kclient := pbg.NewGramophileEServiceClient(conn2)
 	r, err := kclient.GetOrg(ctx, &pbg.GetOrgRequest{
 		OrgName: os.Args[2],
