@@ -14,6 +14,7 @@ import (
 	"time"
 
 	pbd "github.com/brotherlogic/discogs/proto"
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
 	"github.com/charmbracelet/bubbles/progress"
 	"github.com/charmbracelet/bubbles/spinner"
@@ -190,6 +191,7 @@ type Model struct {
 	activeLocateID int64
 	locateResponse *pb.LocateRecordResponse
 
+	host         string
 	version      string
 	updater      Updater
 	updateStatus string
@@ -707,7 +709,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cMsg, ok := msg.(collectionFetchedMsg); ok {
 		m.collectionLoading = false
 		if cMsg.err != nil {
-			m.locateSearchErr = cMsg.err.Error()
+			m.locateSearchErr = gramclient.DescribeError(m.host, cMsg.err).Error()
 		} else {
 			m.locateSearchErr = ""
 			m.collectionIndex = cMsg.records
@@ -725,7 +727,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.userErr = msg.err
 			if m.state == StateConfigSelect || m.state == StateOrgConfig {
-				m.orgErr = fmt.Sprintf("Failed to load user profile: %v", msg.err)
+				m.orgErr = fmt.Sprintf("Failed to load user profile: %v", gramclient.DescribeError(m.host, msg.err))
 			}
 			return m, nil
 		}
@@ -1026,7 +1028,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case StateOrgConfig:
 		if msg, ok := msg.(setConfigMsg); ok {
 			if msg.err != nil {
-				m.orgErr = fmt.Sprintf("gRPC communication failure: %v", msg.err)
+				m.orgErr = fmt.Sprintf("gRPC communication failure: %v", gramclient.DescribeError(m.host, msg.err))
 				return m, nil
 			}
 			m.state = StateMainApp
@@ -1223,7 +1225,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg := msg.(type) {
 		case orgFetchedMsg:
 			if msg.err != nil {
-				m.inlineErrMsg = msg.err.Error()
+				m.inlineErrMsg = gramclient.DescribeError(m.host, msg.err).Error()
 				return m, nil
 			}
 			m.orgSnapshot = msg.snapshot
@@ -1284,7 +1286,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg := msg.(type) {
 		case locateFetchedMsg:
 			if msg.err != nil {
-				m.inlineErrMsg = msg.err.Error()
+				m.inlineErrMsg = gramclient.DescribeError(m.host, msg.err).Error()
 				return m, nil
 			}
 			m.locateResponse = msg.response
@@ -1478,7 +1480,7 @@ func (m Model) View() string {
 		promptStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#7D56F4"))
 		var sb strings.Builder
 		if m.err != nil {
-			sb.WriteString(fmt.Sprintf("Error: %v\n\n", m.err))
+			sb.WriteString(fmt.Sprintf("Error: %v\n\n", gramclient.DescribeError(m.host, m.err)))
 		} else if m.loginURL == "" {
 			sb.WriteString("Fetching authentication URL...\n\n")
 		} else {
@@ -1493,13 +1495,13 @@ func (m Model) View() string {
 		body = sb.String()
 	case StateLoadingSync:
 		if m.err != nil {
-			body = fmt.Sprintf("Error fetching sync state: %v\n\nReconnecting...", m.err)
+			body = fmt.Sprintf("Error fetching sync state: %v\n\nReconnecting...", gramclient.DescribeError(m.host, m.err))
 		} else {
 			body = fmt.Sprintf("Syncing Collection with Discogs...\n\n%s\n", m.progBar.ViewAs(m.progress))
 		}
 	case StateWaitlist:
 		if m.err != nil {
-			body = fmt.Sprintf("Error polling waitlist status: %v\n\nReconnecting...", m.err)
+			body = fmt.Sprintf("Error polling waitlist status: %v\n\nReconnecting...", gramclient.DescribeError(m.host, m.err))
 		} else {
 			style := lipgloss.NewStyle().
 				Bold(true).
@@ -1564,7 +1566,7 @@ func (m Model) View() string {
 			errStyle := lipgloss.NewStyle().
 				Foreground(lipgloss.Color("#FF0000")).
 				Bold(true)
-			body += "\n\n" + errStyle.Render(fmt.Sprintf("Error: %v", m.err))
+			body += "\n\n" + errStyle.Render(fmt.Sprintf("Error: %v", gramclient.DescribeError(m.host, m.err)))
 		}
 	case StateOrgView:
 		if m.inlineErrMsg != "" {

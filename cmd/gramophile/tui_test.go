@@ -3840,3 +3840,105 @@ func TestStateLogin_ManualTokenValidationAndPersistenceError(t *testing.T) {
 	}
 }
 
+func TestTUI_TLSErrorRendering(t *testing.T) {
+	const testHost = "gramophile-grpc.brotherlogic-backend.com:443"
+	const wantPrefix = "TLS handshake with " + testHost + " failed:"
+
+	t.Run("StateLogin_PlaintextServerError", func(t *testing.T) {
+		m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+		m.host = testHost
+		m.state = StateLogin
+		m.err = status.Error(codes.Unavailable, `connection error: desc = "transport: authentication handshake failed: tls: first record does not look like a TLS handshake"`)
+		view := m.View()
+		if !strings.Contains(view, wantPrefix) {
+			t.Errorf("Expected view to contain %q, got:\n%s", wantPrefix, view)
+		}
+	})
+
+	t.Run("StateLogin_CertificateError", func(t *testing.T) {
+		m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+		m.host = testHost
+		m.state = StateLogin
+		m.err = status.Error(codes.Unavailable, `connection error: desc = "transport: authentication handshake failed: x509: certificate signed by unknown authority"`)
+		view := m.View()
+		if !strings.Contains(view, wantPrefix) {
+			t.Errorf("Expected view to contain %q, got:\n%s", wantPrefix, view)
+		}
+	})
+
+	t.Run("StateLogin_NonTLSErrorPassthrough", func(t *testing.T) {
+		m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+		m.host = testHost
+		m.state = StateLogin
+		m.err = status.Error(codes.PermissionDenied, "access denied")
+		view := m.View()
+		if !strings.Contains(view, "access denied") {
+			t.Errorf("Expected view to contain original error, got:\n%s", view)
+		}
+		if strings.Contains(view, "TLS handshake with") {
+			t.Errorf("Expected view not to wrap non-TLS error, got:\n%s", view)
+		}
+	})
+
+	t.Run("StateLoadingSync_TLSError", func(t *testing.T) {
+		m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+		m.host = testHost
+		m.state = StateLoadingSync
+		m.err = status.Error(codes.Unavailable, `connection error: desc = "transport: authentication handshake failed: x509: certificate has expired"`)
+		view := m.View()
+		if !strings.Contains(view, wantPrefix) {
+			t.Errorf("Expected view to contain %q, got:\n%s", wantPrefix, view)
+		}
+	})
+
+	t.Run("StateWaitlist_TLSError", func(t *testing.T) {
+		m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+		m.host = testHost
+		m.state = StateWaitlist
+		m.err = status.Error(codes.Unavailable, `connection error: desc = "transport: authentication handshake failed: tls: bad record MAC"`)
+		view := m.View()
+		if !strings.Contains(view, wantPrefix) {
+			t.Errorf("Expected view to contain %q, got:\n%s", wantPrefix, view)
+		}
+	})
+
+	t.Run("StateOrgView_TLSError", func(t *testing.T) {
+		m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+		m.host = testHost
+		m.state = StateOrgView
+		newModel, _ := m.Update(orgFetchedMsg{
+			err: status.Error(codes.Unavailable, `connection error: desc = "transport: authentication handshake failed: tls: first record does not look like a TLS handshake"`),
+		})
+		m = newModel.(Model)
+		view := m.View()
+		if !strings.Contains(view, wantPrefix) {
+			t.Errorf("Expected view to contain %q, got:\n%s", wantPrefix, view)
+		}
+	})
+
+	t.Run("StateLocateView_TLSError", func(t *testing.T) {
+		m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+		m.host = testHost
+		m.state = StateLocateView
+		newModel, _ := m.Update(locateFetchedMsg{
+			err: status.Error(codes.Unavailable, `connection error: desc = "transport: authentication handshake failed: x509: certificate signed by unknown authority"`),
+		})
+		m = newModel.(Model)
+		view := m.View()
+		if !strings.Contains(view, wantPrefix) {
+			t.Errorf("Expected view to contain %q, got:\n%s", wantPrefix, view)
+		}
+	})
+
+	t.Run("StateOrgConfig_TLSError", func(t *testing.T) {
+		m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+		m.host = testHost
+		m.state = StateOrgConfig
+		m.err = status.Error(codes.Unavailable, `connection error: desc = "transport: authentication handshake failed: x509: certificate signed by unknown authority"`)
+		view := m.View()
+		if !strings.Contains(view, wantPrefix) {
+			t.Errorf("Expected view to contain %q, got:\n%s", wantPrefix, view)
+		}
+	})
+}
+
