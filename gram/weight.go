@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 func GetWeight() *CLIModule {
@@ -19,10 +18,11 @@ func GetWeight() *CLIModule {
 }
 
 func executeWeight(ctx context.Context, args []string) error {
-	conn, err := grpc.Dial("gramophile-grpc.brotherlogic-backend.com:80", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, _, err := gramclient.NewClient()
 	if err != nil {
 		return fmt.Errorf("unable to reach gramophile: %w", err)
 	}
+	defer conn.Close()
 
 	iid, err := strconv.ParseInt(args[0], 10, 64)
 	if err != nil {

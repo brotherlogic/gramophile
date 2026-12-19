@@ -434,9 +434,9 @@ func TestRunLocate_EndToEnd(t *testing.T) {
 					{
 						Record: &pb.Record{
 							Release: &pbd.Release{
-								Id:         12345,
-								Title:      "E2E Target",
-								Artists:    []*pbd.Artist{{Name: "E2E Artist"}},
+								Id:      12345,
+								Title:   "E2E Target",
+								Artists: []*pbd.Artist{{Name: "E2E Artist"}},
 							},
 						},
 					},

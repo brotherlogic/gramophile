@@ -4,9 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
 )
 
@@ -20,10 +18,11 @@ func GetGetIssue() *CLIModule {
 
 func executeGetIssue(ctx context.Context, args []string) error {
 
-	conn, err := grpc.Dial("gramophile-grpc.brotherlogic-backend.com:80", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, _, err := gramclient.NewClient()
 	if err != nil {
 		return err
 	}
+	defer conn.Close()
 
 	client := pb.NewGramophileEServiceClient(conn)
 	records, err := client.GetRecord(ctx, &pb.GetRecordRequest{
