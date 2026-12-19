@@ -186,43 +186,156 @@ func (b *BackgroundRunner) buildRecord(ctx context.Context, userid int32, iid in
 	return fmt.Sprintf("%v - %v", rec.GetRelease().GetArtists()[0].GetName(), rec.GetRelease().GetTitle()), nil
 }
 
-func (b *BackgroundRunner) buildLocation(ctx context.Context, org *pb.Organisation, s *pb.OrganisationSnapshot, index int32, nc int32, userid int32) (*pb.Location, error) {
+func (b *BackgroundRunner) buildLocationRange(ctx context.Context, o *pb.Organisation, s *pb.OrganisationSnapshot, firstIdx, lastIdx int32, nc int32, userid int32) (*pb.Location, error) {
+	placements := s.GetPlacements()
+	if firstIdx < 0 || lastIdx < firstIdx || int(lastIdx) >= len(placements) {
+		return nil, status.Errorf(codes.Internal, "Invalid placement range [%d..%d] for org %s (len %d)", firstIdx, lastIdx, o.GetName(), len(placements))
+	}
+
 	var before []*pb.Context
 	var after []*pb.Context
 
-	for i := index - 1; i >= max(0, index-nc); i-- {
-		rec, err := b.buildRecord(ctx, userid, s.GetPlacements()[i].GetIid())
+	for i := firstIdx - 1; i >= max(0, firstIdx-nc); i-- {
+		rec, err := b.buildRecord(ctx, userid, placements[i].GetIid())
 		if err != nil {
 			return nil, err
 		}
 
 		before = append(before, &pb.Context{
 			Index:  i,
-			Iid:    s.GetPlacements()[i].GetIid(),
+			Iid:    placements[i].GetIid(),
 			Record: rec,
 		})
 	}
 
-	for i := index + 1; i <= min(int32(len(s.GetPlacements())-1), index+nc); i++ {
-		rec, err := b.buildRecord(ctx, userid, s.GetPlacements()[i].GetIid())
+	for i := lastIdx + 1; i <= min(int32(len(placements)-1), lastIdx+nc); i++ {
+		rec, err := b.buildRecord(ctx, userid, placements[i].GetIid())
 		if err != nil {
 			return nil, err
 		}
 
 		after = append(after, &pb.Context{
 			Index:  i,
-			Iid:    s.GetPlacements()[i].GetIid(),
+			Iid:    placements[i].GetIid(),
 			Record: rec,
 		})
 	}
 
 	return &pb.Location{
-		LocationName: org.GetName(),
+		LocationName: o.GetName(),
 		Before:       before,
 		After:        after,
-		Slot:         s.GetPlacements()[index].GetUnit(),
-		Shelf:        s.GetPlacements()[index].GetSpace(),
+		Slot:         placements[firstIdx].GetUnit(),
+		Shelf:        placements[firstIdx].GetSpace(),
 	}, nil
+}
+
+func (b *BackgroundRunner) buildLocation(ctx context.Context, org *pb.Organisation, s *pb.OrganisationSnapshot, index int32, nc int32, userid int32) (*pb.Location, error) {
+	return b.buildLocationRange(ctx, org, s, index, index, nc, userid)
+}
+
+func (b *BackgroundRunner) buildPrintMovesForOrg(
+	ctx context.Context,
+	userId int32,
+	o *pb.Organisation,
+	startSnap, endSnap *pb.OrganisationSnapshot,
+	primaryIid int64,
+	oldFolder, newFolder int32,
+	includePrimary bool,
+	cfg *pb.GramophileConfig,
+) ([]*pb.PrintMove, bool, error) {
+	rawMoves := org.ComputeSlotMoves(startSnap, endSnap)
+	if len(rawMoves) == 0 {
+		return nil, false, nil
+	}
+
+	wrapOrdered := func() []*org.LogicalMove {
+		ordered := org.OrderSlotMoves(rawMoves)
+		res := make([]*org.LogicalMove, 0, len(ordered))
+		for _, m := range ordered {
+			res = append(res, &org.LogicalMove{IsGroup: false, Move: m})
+		}
+		return res
+	}
+
+	var logicalMoves []*org.LogicalMove
+	if o.GetGrouping().GetType() == pb.GroupingType_GROUPING_GROUP {
+		records := make(map[int64]*pb.Record)
+		var lookupErr error
+		for _, snap := range []*pb.OrganisationSnapshot{startSnap, endSnap} {
+			for _, p := range snap.GetPlacements() {
+				if p == nil {
+					continue
+				}
+				iid := p.GetIid()
+				if _, seen := records[iid]; seen {
+					continue
+				}
+				rec, err := b.db.GetRecord(ctx, userId, iid)
+				if err != nil {
+					lookupErr = err
+					break
+				}
+				records[iid] = rec
+			}
+			if lookupErr != nil {
+				break
+			}
+		}
+
+		if lookupErr != nil {
+			log.Printf("Failed to load record metadata for grouping in org %v, falling back to individual moves: %v", o.GetName(), lookupErr)
+			logicalMoves = wrapOrdered()
+		} else {
+			logicalMoves = org.GroupAndOrderMoves(o, cfg.GetOrganisationConfig(), startSnap, endSnap, rawMoves, primaryIid, oldFolder, newFolder, records)
+		}
+	} else {
+		logicalMoves = wrapOrdered()
+	}
+
+	nc := int32(0)
+	if cfg.GetPrintMoveConfig() != nil {
+		nc = cfg.GetPrintMoveConfig().GetContext()
+	}
+
+	moves := make([]*pb.PrintMove, 0, len(logicalMoves))
+	foundPrimary := false
+	for _, lm := range logicalMoves {
+		if lm.IsGroup {
+			origin, err := b.buildLocationRange(ctx, o, startSnap, lm.StartFirstIdx, lm.StartLastIdx, nc, userId)
+			if err != nil {
+				return nil, foundPrimary, err
+			}
+			dest, err := b.buildLocationRange(ctx, o, endSnap, lm.EndFirstIdx, lm.EndLastIdx, nc, userId)
+			if err != nil {
+				return nil, foundPrimary, err
+			}
+			moves = append(moves, &pb.PrintMove{
+				Timestamp:   time.Now().UnixNano(),
+				Iid:         0,
+				Origin:      origin,
+				Destination: dest,
+				Label:       lm.Label,
+				GroupedIids: lm.Iids,
+				Type:        pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE,
+			})
+			continue
+		}
+
+		sm := lm.Move
+		mType := pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE
+		if includePrimary && sm.GetStart().GetIid() == primaryIid {
+			mType = pb.PrintMoveType_PRINT_MOVE_TYPE_MOVE
+			foundPrimary = true
+		}
+		pm, err := b.buildPrintMoveFromSlotMove(ctx, userId, o, startSnap, endSnap, sm, mType, cfg)
+		if err != nil {
+			return nil, foundPrimary, err
+		}
+		moves = append(moves, pm)
+	}
+
+	return moves, foundPrimary, nil
 }
 
 func getOrg(folderId int32, config *pb.GramophileConfig) *pb.Organisation {
@@ -457,22 +570,12 @@ func (b *BackgroundRunner) ProcessSetFolder(ctx context.Context, d discogs.Disco
 
 	if exitOrg != nil && destOrg != nil && exitOrg.GetName() == destOrg.GetName() {
 		// Same-Org Move:
-		slotMoves := org.OrderSlotMoves(org.ComputeSlotMoves(exitA, exitB))
-		foundPrimary := false
-		for _, sm := range slotMoves {
-			isPrimary := sm.GetStart().GetIid() == recordIid
-			mType := pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE
-			if isPrimary {
-				mType = pb.PrintMoveType_PRINT_MOVE_TYPE_MOVE
-				foundPrimary = true
-			}
-			pm, err := b.buildPrintMoveFromSlotMove(ctx, userId, exitOrg, exitA, exitB, sm, mType, user.GetConfig())
-			if err != nil {
-				log.Printf("Failed to build print move for iid %v: %v", sm.GetStart().GetIid(), err)
-				return nil
-			}
-			generatedMoves = append(generatedMoves, pm)
+		orgMoves, foundPrimary, err := b.buildPrintMovesForOrg(ctx, userId, exitOrg, exitA, exitB, recordIid, oldFolder, newFolder, true, user.GetConfig())
+		if err != nil {
+			log.Printf("Failed to build print moves for same-org move in %v: %v", exitOrg.GetName(), err)
+			return nil
 		}
+		generatedMoves = append(generatedMoves, orgMoves...)
 
 		if !foundPrimary {
 			oldLoc, err := b.buildLocationFromSnapshot(ctx, exitOrg, exitA, recordIid, user.GetConfig(), userId)
@@ -504,15 +607,12 @@ func (b *BackgroundRunner) ProcessSetFolder(ctx context.Context, d discogs.Disco
 		// Cross-Org Move:
 		// 1. Exit Org slot diffs (PRINT_MOVE_TYPE_SHUFFLE)
 		if exitOrg != nil && exitA != nil && exitB != nil {
-			exitSlotMoves := org.OrderSlotMoves(org.ComputeSlotMoves(exitA, exitB))
-			for _, sm := range exitSlotMoves {
-				pm, err := b.buildPrintMoveFromSlotMove(ctx, userId, exitOrg, exitA, exitB, sm, pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE, user.GetConfig())
-				if err != nil {
-					log.Printf("Failed to build exit shuffle move for iid %v: %v", sm.GetStart().GetIid(), err)
-					return nil
-				}
-				generatedMoves = append(generatedMoves, pm)
+			exitMoves, _, err := b.buildPrintMovesForOrg(ctx, userId, exitOrg, exitA, exitB, recordIid, oldFolder, newFolder, false, user.GetConfig())
+			if err != nil {
+				log.Printf("Failed to build exit shuffle moves for %v: %v", exitOrg.GetName(), err)
+				return nil
 			}
+			generatedMoves = append(generatedMoves, exitMoves...)
 		}
 
 		// 2. Main record pb.PrintMove (PRINT_MOVE_TYPE_MOVE)
@@ -558,15 +658,12 @@ func (b *BackgroundRunner) ProcessSetFolder(ctx context.Context, d discogs.Disco
 
 		// 3. Destination Org slot diffs (PRINT_MOVE_TYPE_SHUFFLE)
 		if destOrg != nil && destA != nil && destB != nil {
-			destSlotMoves := org.OrderSlotMoves(org.ComputeSlotMoves(destA, destB))
-			for _, sm := range destSlotMoves {
-				pm, err := b.buildPrintMoveFromSlotMove(ctx, userId, destOrg, destA, destB, sm, pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE, user.GetConfig())
-				if err != nil {
-					log.Printf("Failed to build dest shuffle move for iid %v: %v", sm.GetStart().GetIid(), err)
-					return nil
-				}
-				generatedMoves = append(generatedMoves, pm)
+			destMoves, _, err := b.buildPrintMovesForOrg(ctx, userId, destOrg, destA, destB, recordIid, oldFolder, newFolder, false, user.GetConfig())
+			if err != nil {
+				log.Printf("Failed to build dest shuffle moves for %v: %v", destOrg.GetName(), err)
+				return nil
 			}
+			generatedMoves = append(generatedMoves, destMoves...)
 		}
 	}
 
