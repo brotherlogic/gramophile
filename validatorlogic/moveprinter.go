@@ -23,6 +23,18 @@ var (
 	})
 )
 
+func appendLocationBlock(lines []string, loc *gpb.Location, centerLine string) []string {
+	lines = append(lines, fmt.Sprintf("%v [%v-%v]", loc.GetLocationName(), loc.GetShelf(), loc.GetSlot()))
+	for _, c := range loc.GetBefore() {
+		lines = append(lines, fmt.Sprintf("%v", c.GetRecord()))
+	}
+	lines = append(lines, centerLine)
+	for _, c := range loc.GetAfter() {
+		lines = append(lines, fmt.Sprintf("%v", c.GetRecord()))
+	}
+	return lines
+}
+
 func buildRepresentation(move *gpb.PrintMove) []string {
 	var lines []string
 
@@ -32,27 +44,18 @@ func buildRepresentation(move *gpb.PrintMove) []string {
 	} else {
 		lines = append(lines, "Gramophile Move: ")
 	}
-	lines = append(lines, fmt.Sprintf("%v", move.GetRecord()))
 
-	lines = append(lines, fmt.Sprintf("%v [%v-%v]", move.GetOrigin().GetLocationName(), move.GetOrigin().GetShelf(), move.GetOrigin().GetSlot()))
-	for _, c := range move.GetOrigin().GetBefore() {
-		lines = append(lines, fmt.Sprintf("%v", c.GetRecord()))
+	headerLine := fmt.Sprintf("%v", move.GetRecord())
+	centerLine := headerLine
+	if move.GetType() == gpb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE && move.GetLabel() != "" {
+		headerLine = fmt.Sprintf("Label: %s", move.GetLabel())
+		centerLine = fmt.Sprintf("Label Move: %s", move.GetLabel())
 	}
-	lines = append(lines, fmt.Sprintf("%v", move.GetRecord()))
-	for _, c := range move.GetOrigin().GetAfter() {
-		lines = append(lines, fmt.Sprintf("%v", c.GetRecord()))
-	}
+	lines = append(lines, headerLine)
 
+	lines = appendLocationBlock(lines, move.GetOrigin(), centerLine)
 	lines = append(lines, "")
-
-	lines = append(lines, fmt.Sprintf("%v [%v-%v]", move.GetDestination().GetLocationName(), move.GetDestination().GetShelf(), move.GetDestination().GetSlot()))
-	for _, c := range move.GetDestination().GetBefore() {
-		lines = append(lines, fmt.Sprintf("%v", c.GetRecord()))
-	}
-	lines = append(lines, fmt.Sprintf("%v", move.GetRecord()))
-	for _, c := range move.GetDestination().GetAfter() {
-		lines = append(lines, fmt.Sprintf("%v", c.GetRecord()))
-	}
+	lines = appendLocationBlock(lines, move.GetDestination(), centerLine)
 
 	return lines
 }
@@ -110,7 +113,11 @@ func runPrintLoopWithClient(ctx context.Context, d db.Database, user *gpb.Stored
 			move.Printed = true
 			move.PrintId = resp.GetId()
 			err = d.SavePrintMove(ctx, user.GetUser().GetDiscogsUserId(), move)
-			log.Printf("Deleted print move for %v -> %v (%v)", move.GetIid(), err, move)
+			if move.GetLabel() != "" {
+				log.Printf("Deleted print move for %v (label=%q) -> %v (%v)", move.GetIid(), move.GetLabel(), err, move)
+			} else {
+				log.Printf("Deleted print move for %v -> %v (%v)", move.GetIid(), err, move)
+			}
 		} else {
 			log.Printf("Failed to move %v %v", resp, err)
 		}
