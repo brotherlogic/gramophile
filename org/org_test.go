@@ -3,6 +3,7 @@ package org
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/brotherlogic/gramophile/db"
@@ -390,5 +391,183 @@ func TestDensityCalculations(t *testing.T) {
 		if p.GetIid() == 1235 && p.GetSpace() != "Spill" {
 			t.Errorf("1235 should be in Spill, got %v", p.GetSpace())
 		}
+	}
+}
+
+func TestResolvePrimaryLabel(t *testing.T) {
+	tests := []struct {
+		name    string
+		record  *pb.Record
+		weights []*pb.LabelWeight
+		want    string
+	}{
+		{
+			name:   "nil record returns empty string",
+			record: nil,
+			want:   "",
+		},
+		{
+			name:   "nil release returns empty string",
+			record: &pb.Record{},
+			want:   "",
+		},
+		{
+			name:   "unlabeled release with nil labels returns empty string",
+			record: &pb.Record{Release: &pbd.Release{InstanceId: 1}},
+			want:   "",
+		},
+		{
+			name:   "unlabeled release with empty labels returns empty string",
+			record: &pb.Record{Release: &pbd.Release{InstanceId: 2, Labels: []*pbd.Label{}}},
+			want:   "",
+		},
+		{
+			name: "single label release preserves verbatim name",
+			record: &pb.Record{Release: &pbd.Release{
+				Labels: []*pbd.Label{{Id: 10, Name: "Blue Note"}},
+			}},
+			want: "Blue Note",
+		},
+		{
+			name: "multi-label case-insensitive alphabetical tie-breaking",
+			record: &pb.Record{Release: &pbd.Release{
+				Labels: []*pbd.Label{
+					{Id: 1, Name: "Zebra"},
+					{Id: 2, Name: "alpha"},
+					{Id: 3, Name: "Beta"},
+				},
+			}},
+			want: "alpha",
+		},
+		{
+			name: "multi-label numeric prefix alphabetical tie-breaking",
+			record: &pb.Record{Release: &pbd.Release{
+				Labels: []*pbd.Label{
+					{Id: 1, Name: "Sub Pop"},
+					{Id: 2, Name: "4AD"},
+				},
+			}},
+			want: "4AD",
+		},
+		{
+			name: "weight strictly greater than 0.5 overrides alphabetically first label",
+			record: &pb.Record{Release: &pbd.Release{
+				Labels: []*pbd.Label{
+					{Id: 1, Name: "AAA"},
+					{Id: 2, Name: "ZZZ"},
+				},
+			}},
+			weights: []*pb.LabelWeight{{LabelId: 2, Weight: 2.0}},
+			want:    "ZZZ",
+		},
+		{
+			name: "weight equal to threshold 0.5 does not override",
+			record: &pb.Record{Release: &pbd.Release{
+				Labels: []*pbd.Label{
+					{Id: 1, Name: "AAA"},
+					{Id: 2, Name: "ZZZ"},
+				},
+			}},
+			weights: []*pb.LabelWeight{{LabelId: 2, Weight: 0.5}},
+			want:    "AAA",
+		},
+		{
+			name: "weight below threshold 0.5 does not override",
+			record: &pb.Record{Release: &pbd.Release{
+				Labels: []*pbd.Label{
+					{Id: 1, Name: "AAA"},
+					{Id: 2, Name: "ZZZ"},
+				},
+			}},
+			weights: []*pb.LabelWeight{{LabelId: 2, Weight: 0.4}},
+			want:    "AAA",
+		},
+		{
+			name: "multiple weighted labels pick highest weight above 0.5 and keep earlier on tie",
+			record: &pb.Record{Release: &pbd.Release{
+				Labels: []*pbd.Label{
+					{Id: 1, Name: "AAA"},
+					{Id: 2, Name: "MMM"},
+					{Id: 3, Name: "ZZZ"},
+				},
+			}},
+			weights: []*pb.LabelWeight{
+				{LabelId: 2, Weight: 1.5},
+				{LabelId: 3, Weight: 1.5},
+			},
+			want: "MMM",
+		},
+		{
+			name: "preserves original casing, punctuation, and non-ASCII characters",
+			record: &pb.Record{Release: &pbd.Release{
+				Labels: []*pbd.Label{
+					{Id: 1, Name: "Warp Records (UK) — Café & Co."},
+					{Id: 2, Name: "zzz"},
+				},
+			}},
+			want: "Warp Records (UK) — Café & Co.",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ResolvePrimaryLabel(tc.record, tc.weights)
+			if got != tc.want {
+				t.Errorf("ResolvePrimaryLabel() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolvePrimaryLabel_DoesNotMutateInputSlice(t *testing.T) {
+	labels := []*pbd.Label{
+		{Id: 1, Name: "ZZZ"},
+		{Id: 2, Name: "MMM"},
+		{Id: 3, Name: "AAA"},
+	}
+	rec := &pb.Record{
+		Release: &pbd.Release{
+			InstanceId: 42,
+			Labels:     labels,
+		},
+	}
+
+	got := ResolvePrimaryLabel(rec, nil)
+	if got != "AAA" {
+		t.Fatalf("ResolvePrimaryLabel() = %q, want %q", got, "AAA")
+	}
+
+	wantOrder := []string{"ZZZ", "MMM", "AAA"}
+	if len(rec.GetRelease().GetLabels()) != len(wantOrder) {
+		t.Fatalf("labels length = %d, want %d", len(rec.GetRelease().GetLabels()), len(wantOrder))
+	}
+	for i, wantName := range wantOrder {
+		if gotName := rec.GetRelease().GetLabels()[i].GetName(); gotName != wantName {
+			t.Errorf("labels[%d].Name = %q, want %q (input slice was mutated)", i, gotName, wantName)
+		}
+	}
+}
+
+func TestGetLabelDelegatesToResolvePrimaryLabel(t *testing.T) {
+	rec := &pb.Record{
+		Release: &pbd.Release{
+			InstanceId: 99,
+			Labels: []*pbd.Label{
+				{Id: 1, Name: "ZZZ"},
+				{Id: 2, Name: "Warp Records (UK)"},
+			},
+		},
+	}
+	ws := []*pb.LabelWeight{{LabelId: 1, Weight: 1.5}}
+
+	resolved := ResolvePrimaryLabel(rec, ws)
+	got := (&Org{}).getLabel(context.Background(), rec, nil, ws)
+	want := strings.ToLower(resolved)
+	if got != want {
+		t.Errorf("getLabel() = %q, want %q", got, want)
+	}
+
+	if rec.GetRelease().GetLabels()[0].GetName() != "ZZZ" || rec.GetRelease().GetLabels()[1].GetName() != "Warp Records (UK)" {
+		t.Errorf("getLabel() mutated input labels order: %v", rec.GetRelease().GetLabels())
 	}
 }
