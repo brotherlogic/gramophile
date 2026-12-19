@@ -4,9 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 func GetGetSats() *CLIModule {
@@ -18,10 +17,11 @@ func GetGetSats() *CLIModule {
 }
 
 func executeGetStats(ctx context.Context, args []string) error {
-	conn, err := grpc.Dial("gramophile-grpc.brotherlogic-backend.com:80", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, _, err := gramclient.NewClient()
 	if err != nil {
 		return err
 	}
+	defer conn.Close()
 
 	client := pb.NewGramophileEServiceClient(conn)
 	stats, err := client.GetStats(ctx, &pb.GetStatsRequest{})
