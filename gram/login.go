@@ -7,14 +7,13 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
 	"github.com/golang/protobuf/proto"
 
 	"github.com/dghubble/oauth1"
 	"github.com/pkg/browser"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 )
 
@@ -33,10 +32,11 @@ func GetLogin() *CLIModule {
 }
 
 func getLoginURL(ctx context.Context) (string, string, error) {
-	conn, err := grpc.Dial("gramophile-grpc.brotherlogic-backend.com:80", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, _, err := gramclient.NewClient()
 	if err != nil {
 		return "", "", err
 	}
+	defer conn.Close()
 
 	client := pb.NewGramophileEServiceClient(conn)
 	resp, err := client.GetURL(ctx, &pb.GetURLRequest{})
@@ -48,10 +48,11 @@ func getLoginURL(ctx context.Context) (string, string, error) {
 }
 
 func getAuthToken(ctx context.Context, token string) (*pb.GramophileAuth, error) {
-	conn, err := grpc.Dial("gramophile-grpc.brotherlogic-backend.com:80", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, _, err := gramclient.NewClient()
 	if err != nil {
 		return nil, err
 	}
+	defer conn.Close()
 
 	client := pb.NewGramophileEServiceClient(conn)
 	resp, err := client.GetLogin(ctx, &pb.GetLoginRequest{Token: token})

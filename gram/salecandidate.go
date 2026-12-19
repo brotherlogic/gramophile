@@ -7,10 +7,9 @@ import (
 	"os"
 	"time"
 
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 )
 
@@ -76,7 +75,7 @@ func executeSaleCandidate(ctx context.Context, args []string) error {
 		return status.Errorf(codes.InvalidArgument, "usage: gram salecandidate <org_name>")
 	}
 
-	conn, err := grpc.Dial("gramophile-grpc.brotherlogic-backend.com:80", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, _, err := gramclient.NewClient()
 	if err != nil {
 		return err
 	}

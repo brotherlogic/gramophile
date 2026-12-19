@@ -5,10 +5,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
 	"github.com/golang/protobuf/proto"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 func GetGetUser() *CLIModule {
@@ -20,10 +19,11 @@ func GetGetUser() *CLIModule {
 }
 
 func executeGetUser(ctx context.Context, args []string) error {
-	conn, err := grpc.Dial("gramophile-grpc.brotherlogic-backend.com:80", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, _, err := gramclient.NewClient()
 	if err != nil {
 		return err
 	}
+	defer conn.Close()
 
 	client := pb.NewGramophileEServiceClient(conn)
 	user, err := client.GetUser(ctx, &pb.GetUserRequest{})
