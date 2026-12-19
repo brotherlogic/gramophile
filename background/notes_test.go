@@ -928,3 +928,854 @@ func TestProcessSetPackageScore_Untouched(t *testing.T) {
 	}
 }
 
+func seedOrgSnapshot(t *testing.T, ctx context.Context, b *BackgroundRunner, su *pb.StoredUser, o *pb.Organisation) {
+	t.Helper()
+	orglogic, err := org.GetOrg(b.db)
+	if err != nil {
+		t.Fatalf("GetOrg error: %v", err)
+	}
+	clonedOrg := protov2.Clone(o).(*pb.Organisation)
+	snap, err := orglogic.BuildSnapshot(ctx, su, clonedOrg, su.GetConfig().GetOrganisationConfig())
+	if err != nil {
+		t.Fatalf("BuildSnapshot(%s) error: %v", o.GetName(), err)
+	}
+	if err := b.db.SaveSnapshot(ctx, su, o.GetName(), snap); err != nil {
+		t.Fatalf("SaveSnapshot(%s) error: %v", o.GetName(), err)
+	}
+}
+
+func contextRecords(ctxs []*pb.Context) []string {
+	res := make([]string, 0, len(ctxs))
+	for _, c := range ctxs {
+		res = append(res, c.GetRecord())
+	}
+	return res
+}
+
+func assertMonotonicIndexes(t *testing.T, moves []*pb.PrintMove) {
+	t.Helper()
+	for i := 1; i < len(moves); i++ {
+		if moves[i].GetIndex() <= moves[i-1].GetIndex() {
+			t.Errorf("Expected strictly monotonic increasing indexes, got moves[%d]=%d, moves[%d]=%d",
+				i-1, moves[i-1].GetIndex(), i, moves[i].GetIndex())
+		}
+	}
+}
+
+func assertEqualSlices[T comparable](t *testing.T, label string, got, want []T) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("%s: got %v, want %v", label, got, want)
+		return
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			t.Errorf("%s: got %v, want %v", label, got, want)
+			return
+		}
+	}
+}
+
+func makeLabeledRecord(iid int64, folder int32, artist, title, label, catno string) *pb.Record {
+	return &pb.Record{
+		Release: &pbd.Release{
+			InstanceId: iid,
+			FolderId:   folder,
+			Title:      title,
+			Artists:    []*pbd.Artist{{Name: artist}},
+			Labels:     []*pbd.Label{{Name: label, Catno: catno}},
+		},
+	}
+}
+
+func TestProcessSetFolder_GroupedShuffle_SameOrg(t *testing.T) {
+	ctx := getTestContext(123)
+	b := GetTestBackgroundRunner()
+
+	su := &pb.StoredUser{
+		User: &pbd.User{DiscogsUserId: 123},
+		Auth: &pb.GramophileAuth{Token: "123"},
+		Config: &pb.GramophileConfig{
+			PrintMoveConfig: &pb.PrintMoveConfig{
+				Enabled: pb.Enabled_ENABLED_ENABLED,
+				Context: 1,
+			},
+			OrganisationConfig: &pb.OrganisationConfig{
+				Organisations: []*pb.Organisation{
+					{
+						Name:     "SingleOrg",
+						Density:  pb.Density_COUNT,
+						Grouping: &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+						Spaces:   []*pb.Space{{Name: "Main", Units: 10, Width: 3}},
+						Foldersets: []*pb.FolderSet{
+							{Folder: 1, Index: 1, Sort: pb.Sort_LABEL_CATNO},
+							{Folder: 2, Index: 2, Sort: pb.Sort_LABEL_CATNO},
+						},
+					},
+				},
+			},
+		},
+	}
+	if err := b.db.SaveUser(ctx, su); err != nil {
+		t.Fatalf("SaveUser error: %v", err)
+	}
+
+	rA1 := makeLabeledRecord(1, 1, "ArtA", "TA1", "Alpha", "01")
+	rPrim := makeLabeledRecord(2, 1, "ArtB", "TB1", "Beta", "01")
+	rG1 := makeLabeledRecord(3, 1, "ArtG", "TG1", "Gamma", "01")
+	rG2 := makeLabeledRecord(4, 1, "ArtG", "TG2", "Gamma", "02")
+	rZ1 := makeLabeledRecord(5, 1, "ArtZ", "TZ1", "Zeta", "01")
+	for _, r := range []*pb.Record{rA1, rPrim, rG1, rG2, rZ1} {
+		b.db.SaveRecord(ctx, 123, r, &db.SaveOptions{})
+	}
+
+	seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[0])
+
+	err := b.ProcessIntents(ctx, discogs.GetTestClient().ForUser(&pbd.User{DiscogsUserId: 123}), rPrim, &pb.Intent{NewFolder: 2}, "123", func(ctx context.Context, req *pb.EnqueueRequest) (*pb.EnqueueResponse, error) {
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatalf("ProcessIntents error: %v", err)
+	}
+
+	moves, err := b.db.LoadPrintMoves(ctx, 123)
+	if err != nil {
+		t.Fatalf("LoadPrintMoves error: %v", err)
+	}
+	sort.Slice(moves, func(i, j int) bool { return moves[i].GetIndex() < moves[j].GetIndex() })
+	assertMonotonicIndexes(t, moves)
+
+	var grouped []*pb.PrintMove
+	var primaries []*pb.PrintMove
+	for _, m := range moves {
+		if m.GetType() == pb.PrintMoveType_PRINT_MOVE_TYPE_MOVE {
+			primaries = append(primaries, m)
+		} else {
+			grouped = append(grouped, m)
+		}
+	}
+
+	if len(primaries) != 1 || primaries[0].GetIid() != 2 || primaries[0].GetLabel() != "" {
+		t.Fatalf("Expected 1 individual primary move for iid 2, got %+v", primaries)
+	}
+	if len(grouped) != 1 {
+		t.Fatalf("Expected 1 grouped shuffle move, got %d: %+v", len(grouped), grouped)
+	}
+
+	gm := grouped[0]
+	if gm.GetType() != pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE {
+		t.Errorf("Expected SHUFFLE type, got %v", gm.GetType())
+	}
+	if gm.GetIid() != 0 {
+		t.Errorf("Expected grouped Iid 0, got %d", gm.GetIid())
+	}
+	if gm.GetLabel() != "Gamma" {
+		t.Errorf("Expected Label 'Gamma', got %q", gm.GetLabel())
+	}
+	assertEqualSlices(t, "GroupedIids", gm.GetGroupedIids(), []int64{3, 4})
+	if gm.GetOrigin().GetSlot() != 2 || gm.GetDestination().GetSlot() != 1 {
+		t.Errorf("Expected slot 2 -> 1, got %d -> %d", gm.GetOrigin().GetSlot(), gm.GetDestination().GetSlot())
+	}
+	assertEqualSlices(t, "Origin.Before", contextRecords(gm.GetOrigin().GetBefore()), []string{"ArtB - TB1"})
+	assertEqualSlices(t, "Origin.After", contextRecords(gm.GetOrigin().GetAfter()), []string{"ArtZ - TZ1"})
+	assertEqualSlices(t, "Destination.Before", contextRecords(gm.GetDestination().GetBefore()), []string{"ArtA - TA1"})
+	assertEqualSlices(t, "Destination.After", contextRecords(gm.GetDestination().GetAfter()), []string{"ArtZ - TZ1"})
+}
+
+func TestProcessSetFolder_GroupedShuffle_CrossOrg(t *testing.T) {
+	ctx := getTestContext(123)
+	b := GetTestBackgroundRunner()
+
+	su := &pb.StoredUser{
+		User: &pbd.User{DiscogsUserId: 123},
+		Auth: &pb.GramophileAuth{Token: "123"},
+		Config: &pb.GramophileConfig{
+			PrintMoveConfig: &pb.PrintMoveConfig{
+				Enabled: pb.Enabled_ENABLED_ENABLED,
+				Context: 1,
+			},
+			OrganisationConfig: &pb.OrganisationConfig{
+				Organisations: []*pb.Organisation{
+					{
+						Name:       "ExitOrg",
+						Density:    pb.Density_COUNT,
+						Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+						Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 3}},
+						Foldersets: []*pb.FolderSet{{Folder: 1, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+					},
+					{
+						Name:       "DestOrg",
+						Density:    pb.Density_COUNT,
+						Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+						Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 3}},
+						Foldersets: []*pb.FolderSet{{Folder: 2, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+					},
+				},
+			},
+		},
+	}
+	if err := b.db.SaveUser(ctx, su); err != nil {
+		t.Fatalf("SaveUser error: %v", err)
+	}
+
+	rA1 := makeLabeledRecord(1, 1, "ArtA", "TA1", "Alpha", "01")
+	rPrim := makeLabeledRecord(2, 1, "ArtB", "TB1", "Beta", "01")
+	rG1 := makeLabeledRecord(3, 1, "ArtG", "TG1", "Gamma", "01")
+	rG2 := makeLabeledRecord(4, 1, "ArtG", "TG2", "Gamma", "02")
+	rZ1 := makeLabeledRecord(5, 1, "ArtZ", "TZ1", "Zeta", "01")
+
+	rD1 := makeLabeledRecord(11, 2, "ArtD", "TD1", "Alpha", "01")
+	rM1 := makeLabeledRecord(12, 2, "ArtM", "TM1", "Mu", "01")
+	rM2 := makeLabeledRecord(13, 2, "ArtM", "TM2", "Mu", "02")
+	rN1 := makeLabeledRecord(14, 2, "ArtN", "TN1", "Nu", "01")
+
+	for _, r := range []*pb.Record{rA1, rPrim, rG1, rG2, rZ1, rD1, rM1, rM2, rN1} {
+		b.db.SaveRecord(ctx, 123, r, &db.SaveOptions{})
+	}
+
+	seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[0])
+	seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[1])
+
+	err := b.ProcessIntents(ctx, discogs.GetTestClient().ForUser(&pbd.User{DiscogsUserId: 123}), rPrim, &pb.Intent{NewFolder: 2}, "123", func(ctx context.Context, req *pb.EnqueueRequest) (*pb.EnqueueResponse, error) {
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatalf("ProcessIntents error: %v", err)
+	}
+
+	moves, err := b.db.LoadPrintMoves(ctx, 123)
+	if err != nil {
+		t.Fatalf("LoadPrintMoves error: %v", err)
+	}
+	sort.Slice(moves, func(i, j int) bool { return moves[i].GetIndex() < moves[j].GetIndex() })
+	assertMonotonicIndexes(t, moves)
+
+	if len(moves) != 3 {
+		t.Fatalf("Expected 3 moves, got %d: %+v", len(moves), moves)
+	}
+
+	exitMove := moves[0]
+	if exitMove.GetType() != pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE || exitMove.GetIid() != 0 || exitMove.GetLabel() != "Gamma" {
+		t.Errorf("Expected ExitOrg grouped Gamma shuffle, got %+v", exitMove)
+	}
+	assertEqualSlices(t, "Exit GroupedIids", exitMove.GetGroupedIids(), []int64{3, 4})
+	if exitMove.GetOrigin().GetSlot() != 2 || exitMove.GetDestination().GetSlot() != 1 {
+		t.Errorf("ExitOrg expected slot 2 -> 1, got %d -> %d", exitMove.GetOrigin().GetSlot(), exitMove.GetDestination().GetSlot())
+	}
+
+	primMove := moves[1]
+	if primMove.GetType() != pb.PrintMoveType_PRINT_MOVE_TYPE_MOVE || primMove.GetIid() != 2 || primMove.GetLabel() != "" {
+		t.Errorf("Expected primary move for iid 2, got %+v", primMove)
+	}
+	if primMove.GetOrigin().GetLocationName() != "ExitOrg" || primMove.GetDestination().GetLocationName() != "DestOrg" {
+		t.Errorf("Primary move expected ExitOrg -> DestOrg, got %s -> %s",
+			primMove.GetOrigin().GetLocationName(), primMove.GetDestination().GetLocationName())
+	}
+
+	destMove := moves[2]
+	if destMove.GetType() != pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE || destMove.GetIid() != 0 || destMove.GetLabel() != "Mu" {
+		t.Errorf("Expected DestOrg grouped Mu shuffle, got %+v", destMove)
+	}
+	assertEqualSlices(t, "Dest GroupedIids", destMove.GetGroupedIids(), []int64{12, 13})
+	if destMove.GetOrigin().GetSlot() != 1 || destMove.GetDestination().GetSlot() != 2 {
+		t.Errorf("DestOrg expected slot 1 -> 2, got %d -> %d", destMove.GetOrigin().GetSlot(), destMove.GetDestination().GetSlot())
+	}
+}
+
+func TestProcessSetFolder_GroupedShuffle_PrimarySameLabel_AddAndRemove(t *testing.T) {
+	t.Run("Addition", func(t *testing.T) {
+		ctx := getTestContext(123)
+		b := GetTestBackgroundRunner()
+
+		su := &pb.StoredUser{
+			User: &pbd.User{DiscogsUserId: 123},
+			Auth: &pb.GramophileAuth{Token: "123"},
+			Config: &pb.GramophileConfig{
+				PrintMoveConfig: &pb.PrintMoveConfig{
+					Enabled: pb.Enabled_ENABLED_ENABLED,
+					Context: 1,
+				},
+				OrganisationConfig: &pb.OrganisationConfig{
+					Organisations: []*pb.Organisation{
+						{
+							Name:       "ExitOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 4}},
+							Foldersets: []*pb.FolderSet{{Folder: 1, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+						{
+							Name:       "DestOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 4}},
+							Foldersets: []*pb.FolderSet{{Folder: 2, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+					},
+				},
+			},
+		}
+		if err := b.db.SaveUser(ctx, su); err != nil {
+			t.Fatalf("SaveUser error: %v", err)
+		}
+
+		rPrim := makeLabeledRecord(1, 1, "ArtBN", "BN1", "Blue Note", "01")
+		rA1 := makeLabeledRecord(10, 2, "ArtA", "TA1", "Alpha", "01")
+		rA2 := makeLabeledRecord(11, 2, "ArtA", "TA2", "Alpha", "02")
+		rX1 := makeLabeledRecord(12, 2, "ArtBN", "BN2", "Blue Note", "02")
+		rX2 := makeLabeledRecord(13, 2, "ArtBN", "BN3", "Blue Note", "03")
+		rZ1 := makeLabeledRecord(14, 2, "ArtZ", "TZ1", "Zeta", "01")
+
+		for _, r := range []*pb.Record{rPrim, rA1, rA2, rX1, rX2, rZ1} {
+			b.db.SaveRecord(ctx, 123, r, &db.SaveOptions{})
+		}
+
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[0])
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[1])
+
+		err := b.ProcessIntents(ctx, discogs.GetTestClient().ForUser(&pbd.User{DiscogsUserId: 123}), rPrim, &pb.Intent{NewFolder: 2}, "123", func(ctx context.Context, req *pb.EnqueueRequest) (*pb.EnqueueResponse, error) {
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatalf("ProcessIntents error: %v", err)
+		}
+
+		moves, err := b.db.LoadPrintMoves(ctx, 123)
+		if err != nil {
+			t.Fatalf("LoadPrintMoves error: %v", err)
+		}
+		sort.Slice(moves, func(i, j int) bool { return moves[i].GetIndex() < moves[j].GetIndex() })
+		assertMonotonicIndexes(t, moves)
+
+		if len(moves) != 2 {
+			t.Fatalf("Expected 2 moves (primary + grouped Blue Note shuffle), got %d: %+v", len(moves), moves)
+		}
+		if moves[0].GetType() != pb.PrintMoveType_PRINT_MOVE_TYPE_MOVE || moves[0].GetIid() != 1 {
+			t.Errorf("Expected primary move for iid 1, got %+v", moves[0])
+		}
+		gm := moves[1]
+		if gm.GetType() != pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE || gm.GetIid() != 0 || gm.GetLabel() != "Blue Note" {
+			t.Fatalf("Expected grouped Blue Note shuffle, got %+v", gm)
+		}
+		assertEqualSlices(t, "GroupedIids", gm.GetGroupedIids(), []int64{12, 13})
+		if gm.GetOrigin().GetSlot() != 1 || gm.GetDestination().GetSlot() != 2 {
+			t.Errorf("Expected slot 1 -> 2, got %d -> %d", gm.GetOrigin().GetSlot(), gm.GetDestination().GetSlot())
+		}
+		assertEqualSlices(t, "Origin.Before", contextRecords(gm.GetOrigin().GetBefore()), []string{"ArtA - TA2"})
+		assertEqualSlices(t, "Origin.After", contextRecords(gm.GetOrigin().GetAfter()), []string{"ArtZ - TZ1"})
+		assertEqualSlices(t, "Destination.Before", contextRecords(gm.GetDestination().GetBefore()), []string{"ArtA - TA2"})
+		assertEqualSlices(t, "Destination.After", contextRecords(gm.GetDestination().GetAfter()), []string{"ArtZ - TZ1"})
+	})
+
+	t.Run("Removal", func(t *testing.T) {
+		ctx := getTestContext(123)
+		b := GetTestBackgroundRunner()
+
+		su := &pb.StoredUser{
+			User: &pbd.User{DiscogsUserId: 123},
+			Auth: &pb.GramophileAuth{Token: "123"},
+			Config: &pb.GramophileConfig{
+				PrintMoveConfig: &pb.PrintMoveConfig{
+					Enabled: pb.Enabled_ENABLED_ENABLED,
+					Context: 1,
+				},
+				OrganisationConfig: &pb.OrganisationConfig{
+					Organisations: []*pb.Organisation{
+						{
+							Name:       "ExitOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 4}},
+							Foldersets: []*pb.FolderSet{{Folder: 1, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+						{
+							Name:       "DestOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 4}},
+							Foldersets: []*pb.FolderSet{{Folder: 2, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+					},
+				},
+			},
+		}
+		if err := b.db.SaveUser(ctx, su); err != nil {
+			t.Fatalf("SaveUser error: %v", err)
+		}
+
+		rA1 := makeLabeledRecord(10, 1, "ArtA", "TA1", "Alpha", "01")
+		rA2 := makeLabeledRecord(11, 1, "ArtA", "TA2", "Alpha", "02")
+		rPrim := makeLabeledRecord(1, 1, "ArtBN", "BN1", "Blue Note", "01")
+		rX1 := makeLabeledRecord(12, 1, "ArtBN", "BN2", "Blue Note", "02")
+		rX2 := makeLabeledRecord(13, 1, "ArtBN", "BN3", "Blue Note", "03")
+		rZ1 := makeLabeledRecord(14, 1, "ArtZ", "TZ1", "Zeta", "01")
+
+		for _, r := range []*pb.Record{rA1, rA2, rPrim, rX1, rX2, rZ1} {
+			b.db.SaveRecord(ctx, 123, r, &db.SaveOptions{})
+		}
+
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[0])
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[1])
+
+		err := b.ProcessIntents(ctx, discogs.GetTestClient().ForUser(&pbd.User{DiscogsUserId: 123}), rPrim, &pb.Intent{NewFolder: 2}, "123", func(ctx context.Context, req *pb.EnqueueRequest) (*pb.EnqueueResponse, error) {
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatalf("ProcessIntents error: %v", err)
+		}
+
+		moves, err := b.db.LoadPrintMoves(ctx, 123)
+		if err != nil {
+			t.Fatalf("LoadPrintMoves error: %v", err)
+		}
+		sort.Slice(moves, func(i, j int) bool { return moves[i].GetIndex() < moves[j].GetIndex() })
+		assertMonotonicIndexes(t, moves)
+
+		if len(moves) != 2 {
+			t.Fatalf("Expected 2 moves (grouped Blue Note shuffle + primary), got %d: %+v", len(moves), moves)
+		}
+		gm := moves[0]
+		if gm.GetType() != pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE || gm.GetIid() != 0 || gm.GetLabel() != "Blue Note" {
+			t.Fatalf("Expected grouped Blue Note shuffle, got %+v", gm)
+		}
+		assertEqualSlices(t, "GroupedIids", gm.GetGroupedIids(), []int64{12, 13})
+		if gm.GetOrigin().GetSlot() != 2 || gm.GetDestination().GetSlot() != 1 {
+			t.Errorf("Expected slot 2 -> 1, got %d -> %d", gm.GetOrigin().GetSlot(), gm.GetDestination().GetSlot())
+		}
+		assertEqualSlices(t, "Origin.Before", contextRecords(gm.GetOrigin().GetBefore()), []string{"ArtA - TA2"})
+		assertEqualSlices(t, "Origin.After", contextRecords(gm.GetOrigin().GetAfter()), []string{"ArtZ - TZ1"})
+		assertEqualSlices(t, "Destination.Before", contextRecords(gm.GetDestination().GetBefore()), []string{"ArtA - TA2"})
+		assertEqualSlices(t, "Destination.After", contextRecords(gm.GetDestination().GetAfter()), []string{"ArtZ - TZ1"})
+
+		if moves[1].GetType() != pb.PrintMoveType_PRINT_MOVE_TYPE_MOVE || moves[1].GetIid() != 1 {
+			t.Errorf("Expected primary move for iid 1, got %+v", moves[1])
+		}
+	})
+}
+
+func TestProcessSetFolder_GroupedShuffle_BoundariesZeroContextAdjacentAndBackToBack(t *testing.T) {
+	t.Run("SnapshotBoundaries", func(t *testing.T) {
+		ctx := getTestContext(123)
+		b := GetTestBackgroundRunner()
+
+		su := &pb.StoredUser{
+			User: &pbd.User{DiscogsUserId: 123},
+			Auth: &pb.GramophileAuth{Token: "123"},
+			Config: &pb.GramophileConfig{
+				PrintMoveConfig: &pb.PrintMoveConfig{
+					Enabled: pb.Enabled_ENABLED_ENABLED,
+					Context: 2,
+				},
+				OrganisationConfig: &pb.OrganisationConfig{
+					Organisations: []*pb.Organisation{
+						{
+							Name:       "ExitOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 2}},
+							Foldersets: []*pb.FolderSet{{Folder: 1, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+						{
+							Name:       "DestOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 2}},
+							Foldersets: []*pb.FolderSet{{Folder: 2, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+					},
+				},
+			},
+		}
+		b.db.SaveUser(ctx, su)
+
+		rPrim := makeLabeledRecord(1, 1, "ArtA", "TA1", "Alpha", "01")
+		rG1 := makeLabeledRecord(2, 1, "ArtG", "TG1", "Gamma", "01")
+		rG2 := makeLabeledRecord(3, 1, "ArtG", "TG2", "Gamma", "02")
+		for _, r := range []*pb.Record{rPrim, rG1, rG2} {
+			b.db.SaveRecord(ctx, 123, r, &db.SaveOptions{})
+		}
+
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[0])
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[1])
+
+		err := b.ProcessIntents(ctx, discogs.GetTestClient().ForUser(&pbd.User{DiscogsUserId: 123}), rPrim, &pb.Intent{NewFolder: 2}, "123", func(ctx context.Context, req *pb.EnqueueRequest) (*pb.EnqueueResponse, error) {
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatalf("ProcessIntents error: %v", err)
+		}
+
+		moves, err := b.db.LoadPrintMoves(ctx, 123)
+		if err != nil {
+			t.Fatalf("LoadPrintMoves error: %v", err)
+		}
+		sort.Slice(moves, func(i, j int) bool { return moves[i].GetIndex() < moves[j].GetIndex() })
+		if len(moves) != 2 {
+			t.Fatalf("Expected 2 moves, got %d: %+v", len(moves), moves)
+		}
+		gm := moves[0]
+		if gm.GetIid() != 0 || gm.GetLabel() != "Gamma" {
+			t.Fatalf("Expected grouped Gamma shuffle, got %+v", gm)
+		}
+		assertEqualSlices(t, "Origin.Before", contextRecords(gm.GetOrigin().GetBefore()), []string{"ArtA - TA1"})
+		if len(gm.GetOrigin().GetAfter()) != 0 {
+			t.Errorf("Expected empty Origin.After at lastIdx==len-1, got %+v", gm.GetOrigin().GetAfter())
+		}
+		if len(gm.GetDestination().GetBefore()) != 0 {
+			t.Errorf("Expected empty Destination.Before at firstIdx==0, got %+v", gm.GetDestination().GetBefore())
+		}
+		if len(gm.GetDestination().GetAfter()) != 0 {
+			t.Errorf("Expected empty Destination.After at lastIdx==len-1, got %+v", gm.GetDestination().GetAfter())
+		}
+	})
+
+	t.Run("ZeroContext", func(t *testing.T) {
+		ctx := getTestContext(123)
+		b := GetTestBackgroundRunner()
+
+		su := &pb.StoredUser{
+			User: &pbd.User{DiscogsUserId: 123},
+			Auth: &pb.GramophileAuth{Token: "123"},
+			Config: &pb.GramophileConfig{
+				PrintMoveConfig: &pb.PrintMoveConfig{
+					Enabled: pb.Enabled_ENABLED_ENABLED,
+					Context: 0,
+				},
+				OrganisationConfig: &pb.OrganisationConfig{
+					Organisations: []*pb.Organisation{
+						{
+							Name:       "ExitOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 3}},
+							Foldersets: []*pb.FolderSet{{Folder: 1, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+						{
+							Name:       "DestOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 3}},
+							Foldersets: []*pb.FolderSet{{Folder: 2, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+					},
+				},
+			},
+		}
+		b.db.SaveUser(ctx, su)
+
+		rA1 := makeLabeledRecord(1, 1, "ArtA", "TA1", "Alpha", "01")
+		rPrim := makeLabeledRecord(2, 1, "ArtB", "TB1", "Beta", "01")
+		rG1 := makeLabeledRecord(3, 1, "ArtG", "TG1", "Gamma", "01")
+		rG2 := makeLabeledRecord(4, 1, "ArtG", "TG2", "Gamma", "02")
+		rZ1 := makeLabeledRecord(5, 1, "ArtZ", "TZ1", "Zeta", "01")
+		for _, r := range []*pb.Record{rA1, rPrim, rG1, rG2, rZ1} {
+			b.db.SaveRecord(ctx, 123, r, &db.SaveOptions{})
+		}
+
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[0])
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[1])
+
+		err := b.ProcessIntents(ctx, discogs.GetTestClient().ForUser(&pbd.User{DiscogsUserId: 123}), rPrim, &pb.Intent{NewFolder: 2}, "123", func(ctx context.Context, req *pb.EnqueueRequest) (*pb.EnqueueResponse, error) {
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatalf("ProcessIntents error: %v", err)
+		}
+
+		moves, err := b.db.LoadPrintMoves(ctx, 123)
+		if err != nil {
+			t.Fatalf("LoadPrintMoves error: %v", err)
+		}
+		sort.Slice(moves, func(i, j int) bool { return moves[i].GetIndex() < moves[j].GetIndex() })
+		if len(moves) != 2 {
+			t.Fatalf("Expected 2 moves, got %d: %+v", len(moves), moves)
+		}
+		gm := moves[0]
+		if gm.GetIid() != 0 || gm.GetLabel() != "Gamma" {
+			t.Fatalf("Expected grouped Gamma shuffle, got %+v", gm)
+		}
+		if len(gm.GetOrigin().GetBefore()) != 0 || len(gm.GetOrigin().GetAfter()) != 0 ||
+			len(gm.GetDestination().GetBefore()) != 0 || len(gm.GetDestination().GetAfter()) != 0 {
+			t.Errorf("Expected all context slices empty when context==0, got origin=%+v dest=%+v", gm.GetOrigin(), gm.GetDestination())
+		}
+	})
+
+	t.Run("AdjacentShufflingLabels", func(t *testing.T) {
+		ctx := getTestContext(123)
+		b := GetTestBackgroundRunner()
+
+		su := &pb.StoredUser{
+			User: &pbd.User{DiscogsUserId: 123},
+			Auth: &pb.GramophileAuth{Token: "123"},
+			Config: &pb.GramophileConfig{
+				PrintMoveConfig: &pb.PrintMoveConfig{
+					Enabled: pb.Enabled_ENABLED_ENABLED,
+					Context: 1,
+				},
+				OrganisationConfig: &pb.OrganisationConfig{
+					Organisations: []*pb.Organisation{
+						{
+							Name:       "ExitOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 3}},
+							Foldersets: []*pb.FolderSet{{Folder: 1, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+						{
+							Name:       "DestOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 3}},
+							Foldersets: []*pb.FolderSet{{Folder: 2, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+					},
+				},
+			},
+		}
+		b.db.SaveUser(ctx, su)
+
+		rA1 := makeLabeledRecord(1, 1, "ArtA", "TA1", "Alpha", "01")
+		rPrim := makeLabeledRecord(2, 1, "ArtB", "TB1", "Beta", "01")
+		rD1 := makeLabeledRecord(3, 1, "ArtD", "TD1", "Delta", "01")
+		rD2 := makeLabeledRecord(4, 1, "ArtD", "TD2", "Delta", "02")
+		rG1 := makeLabeledRecord(5, 1, "ArtG", "TG1", "Gamma", "01")
+		rG2 := makeLabeledRecord(6, 1, "ArtG", "TG2", "Gamma", "02")
+		for _, r := range []*pb.Record{rA1, rPrim, rD1, rD2, rG1, rG2} {
+			b.db.SaveRecord(ctx, 123, r, &db.SaveOptions{})
+		}
+
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[0])
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[1])
+
+		err := b.ProcessIntents(ctx, discogs.GetTestClient().ForUser(&pbd.User{DiscogsUserId: 123}), rPrim, &pb.Intent{NewFolder: 2}, "123", func(ctx context.Context, req *pb.EnqueueRequest) (*pb.EnqueueResponse, error) {
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatalf("ProcessIntents error: %v", err)
+		}
+
+		moves, err := b.db.LoadPrintMoves(ctx, 123)
+		if err != nil {
+			t.Fatalf("LoadPrintMoves error: %v", err)
+		}
+		sort.Slice(moves, func(i, j int) bool { return moves[i].GetIndex() < moves[j].GetIndex() })
+		assertMonotonicIndexes(t, moves)
+
+		if len(moves) != 3 {
+			t.Fatalf("Expected 3 moves (Delta group, Gamma group, primary), got %d: %+v", len(moves), moves)
+		}
+		deltaMove := moves[0]
+		gammaMove := moves[1]
+		if deltaMove.GetIid() != 0 || deltaMove.GetLabel() != "Delta" {
+			t.Fatalf("Expected Delta grouped shuffle first (slot 2->1), got %+v", deltaMove)
+		}
+		if gammaMove.GetIid() != 0 || gammaMove.GetLabel() != "Gamma" {
+			t.Fatalf("Expected Gamma grouped shuffle second (slot 3->2), got %+v", gammaMove)
+		}
+		assertEqualSlices(t, "Delta Origin.After", contextRecords(deltaMove.GetOrigin().GetAfter()), []string{"ArtG - TG1"})
+		assertEqualSlices(t, "Delta Dest.After", contextRecords(deltaMove.GetDestination().GetAfter()), []string{"ArtG - TG1"})
+		assertEqualSlices(t, "Gamma Origin.Before", contextRecords(gammaMove.GetOrigin().GetBefore()), []string{"ArtD - TD2"})
+		assertEqualSlices(t, "Gamma Dest.Before", contextRecords(gammaMove.GetDestination().GetBefore()), []string{"ArtD - TD2"})
+	})
+
+	t.Run("BackToBackReorganisations", func(t *testing.T) {
+		ctx := getTestContext(123)
+		b := GetTestBackgroundRunner()
+
+		su := &pb.StoredUser{
+			User: &pbd.User{DiscogsUserId: 123},
+			Auth: &pb.GramophileAuth{Token: "123"},
+			Config: &pb.GramophileConfig{
+				PrintMoveConfig: &pb.PrintMoveConfig{
+					Enabled: pb.Enabled_ENABLED_ENABLED,
+					Context: 1,
+				},
+				OrganisationConfig: &pb.OrganisationConfig{
+					Organisations: []*pb.Organisation{
+						{
+							Name:       "ExitOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 3}},
+							Foldersets: []*pb.FolderSet{{Folder: 1, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+						{
+							Name:       "DestOrg",
+							Density:    pb.Density_COUNT,
+							Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+							Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 3}},
+							Foldersets: []*pb.FolderSet{{Folder: 2, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+						},
+					},
+				},
+			},
+		}
+		b.db.SaveUser(ctx, su)
+
+		rA1 := makeLabeledRecord(1, 1, "ArtA", "TA1", "Alpha", "01")
+		rPrim := makeLabeledRecord(2, 1, "ArtB", "TB1", "Beta", "01")
+		rG1 := makeLabeledRecord(3, 1, "ArtG", "TG1", "Gamma", "01")
+		rG2 := makeLabeledRecord(4, 1, "ArtG", "TG2", "Gamma", "02")
+		rZ1 := makeLabeledRecord(5, 1, "ArtZ", "TZ1", "Zeta", "01")
+		for _, r := range []*pb.Record{rA1, rPrim, rG1, rG2, rZ1} {
+			b.db.SaveRecord(ctx, 123, r, &db.SaveOptions{})
+		}
+
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[0])
+		seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[1])
+
+		dc := discogs.GetTestClient().ForUser(&pbd.User{DiscogsUserId: 123})
+		// Reorg 1: move rPrim from folder 1 -> 2
+		if err := b.ProcessIntents(ctx, dc, rPrim, &pb.Intent{NewFolder: 2}, "123", func(ctx context.Context, req *pb.EnqueueRequest) (*pb.EnqueueResponse, error) {
+			return nil, nil
+		}); err != nil {
+			t.Fatalf("First ProcessIntents error: %v", err)
+		}
+
+		// Reorg 2: move rPrim back from folder 2 -> 1 without clearing print moves
+		rPrimUpdated, err := b.db.GetRecord(ctx, 123, 2)
+		if err != nil {
+			t.Fatalf("GetRecord error: %v", err)
+		}
+		if err := b.ProcessIntents(ctx, dc, rPrimUpdated, &pb.Intent{NewFolder: 1}, "123", func(ctx context.Context, req *pb.EnqueueRequest) (*pb.EnqueueResponse, error) {
+			return nil, nil
+		}); err != nil {
+			t.Fatalf("Second ProcessIntents error: %v", err)
+		}
+
+		moves, err := b.db.LoadPrintMoves(ctx, 123)
+		if err != nil {
+			t.Fatalf("LoadPrintMoves error: %v", err)
+		}
+		sort.Slice(moves, func(i, j int) bool { return moves[i].GetIndex() < moves[j].GetIndex() })
+		assertMonotonicIndexes(t, moves)
+
+		if len(moves) != 4 {
+			t.Fatalf("Expected 4 moves across two back-to-back reorgs, got %d: %+v", len(moves), moves)
+		}
+		// Reorg 1 grouped shuffle (slot 2 -> 1)
+		if moves[0].GetIid() != 0 || moves[0].GetLabel() != "Gamma" || moves[0].GetOrigin().GetSlot() != 2 || moves[0].GetDestination().GetSlot() != 1 {
+			t.Errorf("Unexpected reorg 1 grouped shuffle: %+v", moves[0])
+		}
+		assertEqualSlices(t, "Reorg 1 Origin.Before", contextRecords(moves[0].GetOrigin().GetBefore()), []string{"ArtB - TB1"})
+		assertEqualSlices(t, "Reorg 1 Dest.Before", contextRecords(moves[0].GetDestination().GetBefore()), []string{"ArtA - TA1"})
+
+		// Reorg 2 grouped shuffle (slot 1 -> 2)
+		if moves[3].GetIid() != 0 || moves[3].GetLabel() != "Gamma" || moves[3].GetOrigin().GetSlot() != 1 || moves[3].GetDestination().GetSlot() != 2 {
+			t.Errorf("Unexpected reorg 2 grouped shuffle: %+v", moves[3])
+		}
+		assertEqualSlices(t, "Reorg 2 Origin.Before", contextRecords(moves[3].GetOrigin().GetBefore()), []string{"ArtA - TA1"})
+		assertEqualSlices(t, "Reorg 2 Dest.Before", contextRecords(moves[3].GetDestination().GetBefore()), []string{"ArtB - TB1"})
+	})
+}
+
+type failingGroupingLookupDB struct {
+	db.Database
+	failIid    int64
+	armAfter   int
+	savedSnaps int
+	failCalls  int
+}
+
+func (f *failingGroupingLookupDB) SaveSnapshot(ctx context.Context, user *pb.StoredUser, org string, snapshot *pb.OrganisationSnapshot) error {
+	f.savedSnaps++
+	return f.Database.SaveSnapshot(ctx, user, org, snapshot)
+}
+
+func (f *failingGroupingLookupDB) GetRecord(ctx context.Context, userid int32, iid int64) (*pb.Record, error) {
+	if f.savedSnaps >= f.armAfter && iid == f.failIid {
+		f.failCalls++
+		return nil, fmt.Errorf("forced GetRecord failure for grouping lookup iid %d", iid)
+	}
+	return f.Database.GetRecord(ctx, userid, iid)
+}
+
+func TestProcessSetFolder_GroupedShuffle_GetRecordErrorFallback(t *testing.T) {
+	ctx := getTestContext(123)
+	b := GetTestBackgroundRunner()
+
+	su := &pb.StoredUser{
+		User: &pbd.User{DiscogsUserId: 123},
+		Auth: &pb.GramophileAuth{Token: "123"},
+		Config: &pb.GramophileConfig{
+			PrintMoveConfig: &pb.PrintMoveConfig{
+				Enabled: pb.Enabled_ENABLED_ENABLED,
+				Context: 1,
+			},
+			OrganisationConfig: &pb.OrganisationConfig{
+				Organisations: []*pb.Organisation{
+					{
+						Name:       "ExitOrg",
+						Density:    pb.Density_COUNT,
+						Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+						Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 4}},
+						Foldersets: []*pb.FolderSet{{Folder: 1, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+					},
+					{
+						Name:       "DestOrg",
+						Density:    pb.Density_COUNT,
+						Grouping:   &pb.Grouping{Type: pb.GroupingType_GROUPING_GROUP},
+						Spaces:     []*pb.Space{{Name: "Main", Units: 10, Width: 4}},
+						Foldersets: []*pb.FolderSet{{Folder: 2, Index: 1, Sort: pb.Sort_LABEL_CATNO}},
+					},
+				},
+			},
+		},
+	}
+	if err := b.db.SaveUser(ctx, su); err != nil {
+		t.Fatalf("SaveUser error: %v", err)
+	}
+
+	rA0 := makeLabeledRecord(100, 1, "Art0", "T0", "AAA", "01") // neither moving nor context
+	rA1 := makeLabeledRecord(1, 1, "ArtA", "TA1", "Alpha", "01")
+	rPrim := makeLabeledRecord(2, 1, "ArtB", "TB1", "Beta", "01")
+	rG1 := makeLabeledRecord(3, 1, "ArtG", "TG1", "Gamma", "01")
+	rG2 := makeLabeledRecord(4, 1, "ArtG", "TG2", "Gamma", "02")
+	rZ1 := makeLabeledRecord(5, 1, "ArtZ", "TZ1", "Zeta", "01")
+	for _, r := range []*pb.Record{rA0, rA1, rPrim, rG1, rG2, rZ1} {
+		b.db.SaveRecord(ctx, 123, r, &db.SaveOptions{})
+	}
+
+	seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[0])
+	seedOrgSnapshot(t, ctx, b, su, su.GetConfig().GetOrganisationConfig().GetOrganisations()[1])
+
+	origDB := b.db
+	failDB := &failingGroupingLookupDB{Database: origDB, failIid: 100, armAfter: 2}
+	b.db = failDB
+
+	err := b.ProcessIntents(ctx, discogs.GetTestClient().ForUser(&pbd.User{DiscogsUserId: 123}), rPrim, &pb.Intent{NewFolder: 2}, "123", func(ctx context.Context, req *pb.EnqueueRequest) (*pb.EnqueueResponse, error) {
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatalf("Expected graceful fallback on GetRecord error, got: %v", err)
+	}
+	if failDB.failCalls == 0 {
+		t.Fatalf("Expected GetRecord failure during grouping lookup to be triggered")
+	}
+
+	moves, err := origDB.LoadPrintMoves(ctx, 123)
+	if err != nil {
+		t.Fatalf("LoadPrintMoves error: %v", err)
+	}
+	sort.Slice(moves, func(i, j int) bool { return moves[i].GetIndex() < moves[j].GetIndex() })
+	assertMonotonicIndexes(t, moves)
+
+	if len(moves) != 3 {
+		t.Fatalf("Expected 3 individual moves (2 shuffles + 1 primary), got %d: %+v", len(moves), moves)
+	}
+	for _, m := range moves {
+		if m.GetLabel() != "" {
+			t.Errorf("Expected ungrouped move with empty label on fallback, got %+v", m)
+		}
+		if m.GetIid() == 0 {
+			t.Errorf("Expected non-zero iid on fallback move, got %+v", m)
+		}
+	}
+	if moves[0].GetType() != pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE || moves[1].GetType() != pb.PrintMoveType_PRINT_MOVE_TYPE_SHUFFLE {
+		t.Errorf("Expected first two moves to be individual shuffles, got %+v, %+v", moves[0], moves[1])
+	}
+	if moves[2].GetType() != pb.PrintMoveType_PRINT_MOVE_TYPE_MOVE || moves[2].GetIid() != 2 {
+		t.Errorf("Expected third move to be primary move for iid 2, got %+v", moves[2])
+	}
+}
+
