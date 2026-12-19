@@ -46,35 +46,40 @@ func ComputeSlotMoves(start, end *pb.OrganisationSnapshot) []*pb.Move {
 	return moves
 }
 
-// OrderSlotMoves orders moves topologically such that destination slots are vacated
-// before incoming records arrive (Move Y precedes Move X if Y.Start matches X.End).
-// Any dependency cycles are detected and resolved by sorting cycle members by Start.Unit ascending.
-func OrderSlotMoves(moves []*pb.Move) []*pb.Move {
-	n := len(moves)
+func topologicalSortBySlot[T any](items []T, getStart, getEnd func(T) (SlotKey, bool)) []T {
+	n := len(items)
 	if n <= 1 {
-		res := make([]*pb.Move, n)
-		copy(res, moves)
+		res := make([]T, n)
+		copy(res, items)
 		return res
 	}
 
+	starts := make([]SlotKey, n)
+	hasStart := make([]bool, n)
+	ends := make([]SlotKey, n)
+	hasEnd := make([]bool, n)
+	for i, item := range items {
+		starts[i], hasStart[i] = getStart(item)
+		ends[i], hasEnd[i] = getEnd(item)
+	}
+
 	// Build dependency graph:
-	// Move Y must precede Move X if Y.Start matches X.End.
-	// Ensuring destination slots are vacated before incoming records arrive.
+	// Item Y must precede Item X if Y.StartSlot matches X.EndSlot,
+	// ensuring destination slots are vacated before incoming records arrive.
 	adj := make([][]int, n)
 	inDegree := make([]int, n)
 
 	for y := 0; y < n; y++ {
+		if !hasStart[y] {
+			continue
+		}
 		for x := 0; x < n; x++ {
-			if y == x {
+			if y == x || !hasEnd[x] {
 				continue
 			}
-			startY := moves[y].GetStart()
-			endX := moves[x].GetEnd()
-			if startY != nil && endX != nil {
-				if startY.GetUnit() == endX.GetUnit() && startY.GetSpace() == endX.GetSpace() {
-					adj[y] = append(adj[y], x)
-					inDegree[x]++
-				}
+			if starts[y] == ends[x] {
+				adj[y] = append(adj[y], x)
+				inDegree[x]++
 			}
 		}
 	}
@@ -87,19 +92,19 @@ func OrderSlotMoves(moves []*pb.Move) []*pb.Move {
 		}
 	}
 
-	var ordered []*pb.Move
+	ordered := make([]T, 0, n)
 	visited := make([]bool, n)
 
 	for len(queue) > 0 {
-		// Sort queue by Start.Unit ascending for deterministic tie-breaking
+		// Sort queue by StartSlot.Unit ascending for deterministic tie-breaking
 		sort.SliceStable(queue, func(a, b int) bool {
 			unitA := int32(0)
-			if moves[queue[a]].GetStart() != nil {
-				unitA = moves[queue[a]].GetStart().GetUnit()
+			if hasStart[queue[a]] {
+				unitA = starts[queue[a]].Unit
 			}
 			unitB := int32(0)
-			if moves[queue[b]].GetStart() != nil {
-				unitB = moves[queue[b]].GetStart().GetUnit()
+			if hasStart[queue[b]] {
+				unitB = starts[queue[b]].Unit
 			}
 			return unitA < unitB
 		})
@@ -107,7 +112,7 @@ func OrderSlotMoves(moves []*pb.Move) []*pb.Move {
 		curr := queue[0]
 		queue = queue[1:]
 
-		ordered = append(ordered, moves[curr])
+		ordered = append(ordered, items[curr])
 		visited[curr] = true
 
 		for _, next := range adj[curr] {
@@ -120,28 +125,51 @@ func OrderSlotMoves(moves []*pb.Move) []*pb.Move {
 
 	// Detect dependency cycles: any node not visited is part of or blocked by a cycle
 	if len(ordered) < n {
-		var cycleMoves []*pb.Move
+		var cycleIndices []int
 		for i := 0; i < n; i++ {
 			if !visited[i] {
-				cycleMoves = append(cycleMoves, moves[i])
+				cycleIndices = append(cycleIndices, i)
 			}
 		}
 
-		// Resolve cycle members by sorting them by Start.Unit ascending
-		sort.SliceStable(cycleMoves, func(a, b int) bool {
+		// Resolve cycle members by sorting them by StartSlot.Unit ascending
+		sort.SliceStable(cycleIndices, func(a, b int) bool {
 			unitA := int32(0)
-			if cycleMoves[a].GetStart() != nil {
-				unitA = cycleMoves[a].GetStart().GetUnit()
+			if hasStart[cycleIndices[a]] {
+				unitA = starts[cycleIndices[a]].Unit
 			}
 			unitB := int32(0)
-			if cycleMoves[b].GetStart() != nil {
-				unitB = cycleMoves[b].GetStart().GetUnit()
+			if hasStart[cycleIndices[b]] {
+				unitB = starts[cycleIndices[b]].Unit
 			}
 			return unitA < unitB
 		})
 
-		ordered = append(ordered, cycleMoves...)
+		for _, idx := range cycleIndices {
+			ordered = append(ordered, items[idx])
+		}
 	}
 
 	return ordered
+}
+
+// OrderSlotMoves orders moves topologically such that destination slots are vacated
+// before incoming records arrive (Move Y precedes Move X if Y.Start matches X.End).
+// Any dependency cycles are detected and resolved by sorting cycle members by Start.Unit ascending.
+func OrderSlotMoves(moves []*pb.Move) []*pb.Move {
+	return topologicalSortBySlot(
+		moves,
+		func(m *pb.Move) (SlotKey, bool) {
+			if m.GetStart() == nil {
+				return SlotKey{}, false
+			}
+			return SlotKey{Space: m.GetStart().GetSpace(), Unit: m.GetStart().GetUnit()}, true
+		},
+		func(m *pb.Move) (SlotKey, bool) {
+			if m.GetEnd() == nil {
+				return SlotKey{}, false
+			}
+			return SlotKey{Space: m.GetEnd().GetSpace(), Unit: m.GetEnd().GetUnit()}, true
+		},
+	)
 }
