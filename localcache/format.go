@@ -44,11 +44,7 @@ func Encode(cache *pb.LocalCache) ([]byte, error) {
 		return nil, fmt.Errorf("failed to marshal local cache: %w", err)
 	}
 
-	out := make([]byte, headerSize+len(payload))
-	copy(out, FileMagic)
-	out[len(FileMagic)] = FormatVersion
-	copy(out[headerSize:], payload)
-	return out, nil
+	return append([]byte{'G', 'R', 'M', 'C', FormatVersion}, payload...), nil
 }
 
 // Decode validates the 5-byte header ("GRMC\x01") and unmarshals a pb.LocalCache payload.
