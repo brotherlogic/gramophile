@@ -961,6 +961,48 @@ message CollectionCache {
     repeated CachedRecord records = 3;
 }
 
+// CachedInstance represents a single collection/instance record cached locally
+// for both TUI collection indexing/search and CLI instance lookups.
+message CachedInstance {
+    int64 instance_id = 1;
+    int64 release_id = 2;
+    string artist = 3;
+    string title = 4;
+    // Server record last-update timestamp (used by TUI metadata).
+    int64 last_updated_time = 5;
+    // Local Unix timestamp (seconds) when this entry was populated or refreshed
+    // (used by CLI per-entry 7-day TTL; set to syncTime on TUI full sync).
+    int64 resolved_timestamp = 6;
+    // True if this instance belongs to the user's synced collection (TUI index/search).
+    // False for CLI-only ad-hoc instance resolutions prior to a full sync.
+    bool in_collection = 7;
+    // Optional pre-formatted display string used only when structured artist/title
+    // are unavailable (e.g., offline Location/Context fallback strings).
+    string display_fallback = 8;
+}
+
+// CachedRelease represents a release-only lookup entry cached by CLI commands
+// (such as target releases in `gram locate`) without polluting the TUI's
+// instance-based collection index.
+message CachedRelease {
+    int64 release_id = 1;
+    string artist = 2;
+    string title = 3;
+    int64 resolved_timestamp = 4;
+    string display_fallback = 5;
+}
+
+// LocalCache defines the unified root schema persisted at ~/.gramophile_cache
+// behind the 5-byte magic/version header "GRMC\x01".
+message LocalCache {
+    uint32 schema_version = 1;
+    // Unix timestamp (seconds) of the last completed TUI full collection sync.
+    // 0 indicates no full collection sync has completed (even if CLI entries exist).
+    int64 last_full_sync_time = 2;
+    map<int64, CachedInstance> instances = 3;
+    map<int64, CachedRelease> releases = 4;
+}
+
 
 // Internally accessible service
 service GramophileService {

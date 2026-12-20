@@ -437,6 +437,167 @@ func TestStoredUserSaleSyncActiveTime(t *testing.T) {
 	}
 }
 
+func TestLocalCacheProto(t *testing.T) {
+	// Multiple copies of the same release (distinct instance_ids sharing release_id 5001)
+	instCopy1 := &CachedInstance{
+		InstanceId:        1001,
+		ReleaseId:         5001,
+		Artist:            "Miles Davis",
+		Title:             "Kind of Blue",
+		LastUpdatedTime:   1700000100,
+		ResolvedTimestamp: 1700001000,
+		InCollection:      true,
+	}
+	instCopy2 := &CachedInstance{
+		InstanceId:        1002,
+		ReleaseId:         5001,
+		Artist:            "Miles Davis",
+		Title:             "Kind of Blue",
+		LastUpdatedTime:   1700000200,
+		ResolvedTimestamp: 1700001000,
+		InCollection:      true,
+	}
+	// Ad-hoc CLI instance not in synced collection, with display_fallback
+	instAdHoc := &CachedInstance{
+		InstanceId:        1003,
+		ReleaseId:         5002,
+		Artist:            "",
+		Title:             "",
+		LastUpdatedTime:   0,
+		ResolvedTimestamp: 1700001100,
+		InCollection:      false,
+		DisplayFallback:   "Offline Fallback - Context Record",
+	}
+	// Special characters: " - ", Unicode, and punctuation
+	instSpecial := &CachedInstance{
+		InstanceId:        1004,
+		ReleaseId:         5003,
+		Artist:            "Sigur Rós & Friends - Live",
+		Title:             "Ágætis byrjun — Deluxe (20th Anniv.) - Disc 1",
+		LastUpdatedTime:   1700000300,
+		ResolvedTimestamp: 1700001200,
+		InCollection:      true,
+	}
+
+	relFallback := &CachedRelease{
+		ReleaseId:         6001,
+		Artist:            "",
+		Title:             "",
+		ResolvedTimestamp: 1700001300,
+		DisplayFallback:   "Target Release Fallback - Shelf A",
+	}
+	relSpecial := &CachedRelease{
+		ReleaseId:         6002,
+		Artist:            "Björk - Guest",
+		Title:             "Homogenic [LP, Reissue] — \"Special\" - Vol. 2",
+		ResolvedTimestamp: 1700001400,
+	}
+
+	cache := &LocalCache{
+		SchemaVersion:    1,
+		LastFullSyncTime: 1700001000,
+		Instances: map[int64]*CachedInstance{
+			1001: instCopy1,
+			1002: instCopy2,
+			1003: instAdHoc,
+			1004: instSpecial,
+		},
+		Releases: map[int64]*CachedRelease{
+			6001: relFallback,
+			6002: relSpecial,
+		},
+	}
+
+	if cache.GetSchemaVersion() != 1 {
+		t.Errorf("Expected SchemaVersion 1, got %d", cache.GetSchemaVersion())
+	}
+	if cache.GetLastFullSyncTime() != 1700001000 {
+		t.Errorf("Expected LastFullSyncTime 1700001000, got %d", cache.GetLastFullSyncTime())
+	}
+	if got := cache.GetInstances()[1001].GetReleaseId(); got != 5001 {
+		t.Errorf("Expected instance 1001 ReleaseId 5001, got %d", got)
+	}
+	if got := cache.GetInstances()[1002].GetReleaseId(); got != 5001 {
+		t.Errorf("Expected instance 1002 ReleaseId 5001, got %d", got)
+	}
+	if cache.GetInstances()[1003].GetInCollection() {
+		t.Errorf("Expected instance 1003 InCollection false")
+	}
+
+	data, err := protov2.Marshal(cache)
+	if err != nil {
+		t.Fatalf("Failed to marshal LocalCache: %v", err)
+	}
+
+	unmarshaled := &LocalCache{}
+	if err := protov2.Unmarshal(data, unmarshaled); err != nil {
+		t.Fatalf("Failed to unmarshal LocalCache: %v", err)
+	}
+
+	if !protov2.Equal(cache, unmarshaled) {
+		t.Errorf("Unmarshaled LocalCache does not match original.\ngot:  %+v\nwant: %+v", unmarshaled, cache)
+	}
+
+	// Spot-check individual fields on unmarshaled entries
+	if len(unmarshaled.GetInstances()) != 4 {
+		t.Fatalf("Expected 4 instances, got %d", len(unmarshaled.GetInstances()))
+	}
+	u1 := unmarshaled.GetInstances()[1001]
+	u2 := unmarshaled.GetInstances()[1002]
+	if u1.GetInstanceId() != 1001 || u2.GetInstanceId() != 1002 || u1.GetReleaseId() != 5001 || u2.GetReleaseId() != 5001 {
+		t.Errorf("Multi-copy instance round-trip mismatch: u1=%+v, u2=%+v", u1, u2)
+	}
+	if !u1.GetInCollection() || u1.GetLastUpdatedTime() != 1700000100 || u1.GetResolvedTimestamp() != 1700001000 {
+		t.Errorf("Instance 1001 metadata mismatch: %+v", u1)
+	}
+	u3 := unmarshaled.GetInstances()[1003]
+	if u3.GetInCollection() || u3.GetDisplayFallback() != "Offline Fallback - Context Record" {
+		t.Errorf("Ad-hoc instance 1003 mismatch: %+v", u3)
+	}
+	u4 := unmarshaled.GetInstances()[1004]
+	if u4.GetArtist() != "Sigur Rós & Friends - Live" || u4.GetTitle() != "Ágætis byrjun — Deluxe (20th Anniv.) - Disc 1" {
+		t.Errorf("Special character instance 1004 mismatch: %+v", u4)
+	}
+
+	if len(unmarshaled.GetReleases()) != 2 {
+		t.Fatalf("Expected 2 releases, got %d", len(unmarshaled.GetReleases()))
+	}
+	ur1 := unmarshaled.GetReleases()[6001]
+	if ur1.GetReleaseId() != 6001 || ur1.GetResolvedTimestamp() != 1700001300 || ur1.GetDisplayFallback() != "Target Release Fallback - Shelf A" {
+		t.Errorf("Release 6001 mismatch: %+v", ur1)
+	}
+	ur2 := unmarshaled.GetReleases()[6002]
+	if ur2.GetArtist() != "Björk - Guest" || ur2.GetTitle() != "Homogenic [LP, Reissue] — \"Special\" - Vol. 2" {
+		t.Errorf("Special character release 6002 mismatch: %+v", ur2)
+	}
+
+	// Empty-collection state (last_full_sync_time > 0 with empty instances)
+	emptyCache := &LocalCache{
+		SchemaVersion:    1,
+		LastFullSyncTime: 1700002000,
+	}
+	emptyData, err := protov2.Marshal(emptyCache)
+	if err != nil {
+		t.Fatalf("Failed to marshal empty LocalCache: %v", err)
+	}
+	unmarshaledEmpty := &LocalCache{}
+	if err := protov2.Unmarshal(emptyData, unmarshaledEmpty); err != nil {
+		t.Fatalf("Failed to unmarshal empty LocalCache: %v", err)
+	}
+	if unmarshaledEmpty.GetSchemaVersion() != 1 {
+		t.Errorf("Expected empty cache SchemaVersion 1, got %d", unmarshaledEmpty.GetSchemaVersion())
+	}
+	if unmarshaledEmpty.GetLastFullSyncTime() != 1700002000 {
+		t.Errorf("Expected empty cache LastFullSyncTime 1700002000, got %d", unmarshaledEmpty.GetLastFullSyncTime())
+	}
+	if len(unmarshaledEmpty.GetInstances()) != 0 {
+		t.Errorf("Expected 0 instances in empty cache, got %d", len(unmarshaledEmpty.GetInstances()))
+	}
+	if len(unmarshaledEmpty.GetReleases()) != 0 {
+		t.Errorf("Expected 0 releases in empty cache, got %d", len(unmarshaledEmpty.GetReleases()))
+	}
+}
+
 func TestPrintMoveLabelAndGroupedIids(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -533,6 +694,4 @@ func TestPrintMoveLabelAndGroupedIids(t *testing.T) {
 		})
 	}
 }
-
-
 

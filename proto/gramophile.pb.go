@@ -8923,6 +8923,266 @@ func (x *CollectionCache) GetRecords() []*CachedRecord {
 	return nil
 }
 
+// CachedInstance represents a single collection/instance record cached locally
+// for both TUI collection indexing/search and CLI instance lookups.
+type CachedInstance struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	InstanceId int64                  `protobuf:"varint,1,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	ReleaseId  int64                  `protobuf:"varint,2,opt,name=release_id,json=releaseId,proto3" json:"release_id,omitempty"`
+	Artist     string                 `protobuf:"bytes,3,opt,name=artist,proto3" json:"artist,omitempty"`
+	Title      string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	// Server record last-update timestamp (used by TUI metadata).
+	LastUpdatedTime int64 `protobuf:"varint,5,opt,name=last_updated_time,json=lastUpdatedTime,proto3" json:"last_updated_time,omitempty"`
+	// Local Unix timestamp (seconds) when this entry was populated or refreshed
+	// (used by CLI per-entry 7-day TTL; set to syncTime on TUI full sync).
+	ResolvedTimestamp int64 `protobuf:"varint,6,opt,name=resolved_timestamp,json=resolvedTimestamp,proto3" json:"resolved_timestamp,omitempty"`
+	// True if this instance belongs to the user's synced collection (TUI index/search).
+	// False for CLI-only ad-hoc instance resolutions prior to a full sync.
+	InCollection bool `protobuf:"varint,7,opt,name=in_collection,json=inCollection,proto3" json:"in_collection,omitempty"`
+	// Optional pre-formatted display string used only when structured artist/title
+	// are unavailable (e.g., offline Location/Context fallback strings).
+	DisplayFallback string `protobuf:"bytes,8,opt,name=display_fallback,json=displayFallback,proto3" json:"display_fallback,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *CachedInstance) Reset() {
+	*x = CachedInstance{}
+	mi := &file_gramophile_proto_msgTypes[132]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CachedInstance) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CachedInstance) ProtoMessage() {}
+
+func (x *CachedInstance) ProtoReflect() protoreflect.Message {
+	mi := &file_gramophile_proto_msgTypes[132]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CachedInstance.ProtoReflect.Descriptor instead.
+func (*CachedInstance) Descriptor() ([]byte, []int) {
+	return file_gramophile_proto_rawDescGZIP(), []int{132}
+}
+
+func (x *CachedInstance) GetInstanceId() int64 {
+	if x != nil {
+		return x.InstanceId
+	}
+	return 0
+}
+
+func (x *CachedInstance) GetReleaseId() int64 {
+	if x != nil {
+		return x.ReleaseId
+	}
+	return 0
+}
+
+func (x *CachedInstance) GetArtist() string {
+	if x != nil {
+		return x.Artist
+	}
+	return ""
+}
+
+func (x *CachedInstance) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *CachedInstance) GetLastUpdatedTime() int64 {
+	if x != nil {
+		return x.LastUpdatedTime
+	}
+	return 0
+}
+
+func (x *CachedInstance) GetResolvedTimestamp() int64 {
+	if x != nil {
+		return x.ResolvedTimestamp
+	}
+	return 0
+}
+
+func (x *CachedInstance) GetInCollection() bool {
+	if x != nil {
+		return x.InCollection
+	}
+	return false
+}
+
+func (x *CachedInstance) GetDisplayFallback() string {
+	if x != nil {
+		return x.DisplayFallback
+	}
+	return ""
+}
+
+// CachedRelease represents a release-only lookup entry cached by CLI commands
+// (such as target releases in `gram locate`) without polluting the TUI's
+// instance-based collection index.
+type CachedRelease struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	ReleaseId         int64                  `protobuf:"varint,1,opt,name=release_id,json=releaseId,proto3" json:"release_id,omitempty"`
+	Artist            string                 `protobuf:"bytes,2,opt,name=artist,proto3" json:"artist,omitempty"`
+	Title             string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	ResolvedTimestamp int64                  `protobuf:"varint,4,opt,name=resolved_timestamp,json=resolvedTimestamp,proto3" json:"resolved_timestamp,omitempty"`
+	DisplayFallback   string                 `protobuf:"bytes,5,opt,name=display_fallback,json=displayFallback,proto3" json:"display_fallback,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *CachedRelease) Reset() {
+	*x = CachedRelease{}
+	mi := &file_gramophile_proto_msgTypes[133]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CachedRelease) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CachedRelease) ProtoMessage() {}
+
+func (x *CachedRelease) ProtoReflect() protoreflect.Message {
+	mi := &file_gramophile_proto_msgTypes[133]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CachedRelease.ProtoReflect.Descriptor instead.
+func (*CachedRelease) Descriptor() ([]byte, []int) {
+	return file_gramophile_proto_rawDescGZIP(), []int{133}
+}
+
+func (x *CachedRelease) GetReleaseId() int64 {
+	if x != nil {
+		return x.ReleaseId
+	}
+	return 0
+}
+
+func (x *CachedRelease) GetArtist() string {
+	if x != nil {
+		return x.Artist
+	}
+	return ""
+}
+
+func (x *CachedRelease) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *CachedRelease) GetResolvedTimestamp() int64 {
+	if x != nil {
+		return x.ResolvedTimestamp
+	}
+	return 0
+}
+
+func (x *CachedRelease) GetDisplayFallback() string {
+	if x != nil {
+		return x.DisplayFallback
+	}
+	return ""
+}
+
+// LocalCache defines the unified root schema persisted at ~/.gramophile_cache
+// behind the 5-byte magic/version header "GRMC\x01".
+type LocalCache struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SchemaVersion uint32                 `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
+	// Unix timestamp (seconds) of the last completed TUI full collection sync.
+	// 0 indicates no full collection sync has completed (even if CLI entries exist).
+	LastFullSyncTime int64                     `protobuf:"varint,2,opt,name=last_full_sync_time,json=lastFullSyncTime,proto3" json:"last_full_sync_time,omitempty"`
+	Instances        map[int64]*CachedInstance `protobuf:"bytes,3,rep,name=instances,proto3" json:"instances,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Releases         map[int64]*CachedRelease  `protobuf:"bytes,4,rep,name=releases,proto3" json:"releases,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *LocalCache) Reset() {
+	*x = LocalCache{}
+	mi := &file_gramophile_proto_msgTypes[134]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LocalCache) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LocalCache) ProtoMessage() {}
+
+func (x *LocalCache) ProtoReflect() protoreflect.Message {
+	mi := &file_gramophile_proto_msgTypes[134]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LocalCache.ProtoReflect.Descriptor instead.
+func (*LocalCache) Descriptor() ([]byte, []int) {
+	return file_gramophile_proto_rawDescGZIP(), []int{134}
+}
+
+func (x *LocalCache) GetSchemaVersion() uint32 {
+	if x != nil {
+		return x.SchemaVersion
+	}
+	return 0
+}
+
+func (x *LocalCache) GetLastFullSyncTime() int64 {
+	if x != nil {
+		return x.LastFullSyncTime
+	}
+	return 0
+}
+
+func (x *LocalCache) GetInstances() map[int64]*CachedInstance {
+	if x != nil {
+		return x.Instances
+	}
+	return nil
+}
+
+func (x *LocalCache) GetReleases() map[int64]*CachedRelease {
+	if x != nil {
+		return x.Releases
+	}
+	return nil
+}
+
 var File_gramophile_proto protoreflect.FileDescriptor
 
 const file_gramophile_proto_rawDesc = "" +
@@ -9587,7 +9847,37 @@ const file_gramophile_proto_rawDesc = "" +
 	"\x0fCollectionCache\x12&\n" +
 	"\x0fdiscogs_user_id\x18\x01 \x01(\x03R\rdiscogsUserId\x12$\n" +
 	"\x0elast_sync_time\x18\x02 \x01(\x03R\flastSyncTime\x122\n" +
-	"\arecords\x18\x03 \x03(\v2\x18.gramophile.CachedRecordR\arecords*g\n" +
+	"\arecords\x18\x03 \x03(\v2\x18.gramophile.CachedRecordR\arecords\"\xa9\x02\n" +
+	"\x0eCachedInstance\x12\x1f\n" +
+	"\vinstance_id\x18\x01 \x01(\x03R\n" +
+	"instanceId\x12\x1d\n" +
+	"\n" +
+	"release_id\x18\x02 \x01(\x03R\treleaseId\x12\x16\n" +
+	"\x06artist\x18\x03 \x01(\tR\x06artist\x12\x14\n" +
+	"\x05title\x18\x04 \x01(\tR\x05title\x12*\n" +
+	"\x11last_updated_time\x18\x05 \x01(\x03R\x0flastUpdatedTime\x12-\n" +
+	"\x12resolved_timestamp\x18\x06 \x01(\x03R\x11resolvedTimestamp\x12#\n" +
+	"\rin_collection\x18\a \x01(\bR\finCollection\x12)\n" +
+	"\x10display_fallback\x18\b \x01(\tR\x0fdisplayFallback\"\xb6\x01\n" +
+	"\rCachedRelease\x12\x1d\n" +
+	"\n" +
+	"release_id\x18\x01 \x01(\x03R\treleaseId\x12\x16\n" +
+	"\x06artist\x18\x02 \x01(\tR\x06artist\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12-\n" +
+	"\x12resolved_timestamp\x18\x04 \x01(\x03R\x11resolvedTimestamp\x12)\n" +
+	"\x10display_fallback\x18\x05 \x01(\tR\x0fdisplayFallback\"\x9b\x03\n" +
+	"\n" +
+	"LocalCache\x12%\n" +
+	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12-\n" +
+	"\x13last_full_sync_time\x18\x02 \x01(\x03R\x10lastFullSyncTime\x12C\n" +
+	"\tinstances\x18\x03 \x03(\v2%.gramophile.LocalCache.InstancesEntryR\tinstances\x12@\n" +
+	"\breleases\x18\x04 \x03(\v2$.gramophile.LocalCache.ReleasesEntryR\breleases\x1aX\n" +
+	"\x0eInstancesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\x03R\x03key\x120\n" +
+	"\x05value\x18\x02 \x01(\v2\x1a.gramophile.CachedInstanceR\x05value:\x028\x01\x1aV\n" +
+	"\rReleasesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\x03R\x03key\x12/\n" +
+	"\x05value\x18\x02 \x01(\v2\x19.gramophile.CachedReleaseR\x05value:\x028\x01*g\n" +
 	"\rPrintMoveType\x12\x1f\n" +
 	"\x1bPRINT_MOVE_TYPE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PRINT_MOVE_TYPE_MOVE\x10\x01\x12\x1b\n" +
@@ -9668,7 +9958,7 @@ func file_gramophile_proto_rawDescGZIP() []byte {
 }
 
 var file_gramophile_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
-var file_gramophile_proto_msgTypes = make([]protoimpl.MessageInfo, 135)
+var file_gramophile_proto_msgTypes = make([]protoimpl.MessageInfo, 140)
 var file_gramophile_proto_goTypes = []any{
 	(PrintMoveType)(0),                       // 0: gramophile.PrintMoveType
 	(WantState)(0),                           // 1: gramophile.WantState
@@ -9816,22 +10106,27 @@ var file_gramophile_proto_goTypes = []any{
 	(*RecordCache)(nil),                      // 143: gramophile.RecordCache
 	(*CachedRecord)(nil),                     // 144: gramophile.CachedRecord
 	(*CollectionCache)(nil),                  // 145: gramophile.CollectionCache
-	nil,                                      // 146: gramophile.UpdateControl.LastBackfillEntry
-	nil,                                      // 147: gramophile.RecordCache.InstanceCacheEntry
-	nil,                                      // 148: gramophile.RecordCache.ReleaseCacheEntry
-	(WantlistType)(0),                        // 149: gramophile.WantlistType
-	(*proto.Release)(nil),                    // 150: discogs.Release
-	(*proto.Price)(nil),                      // 151: discogs.Price
-	(proto.SaleStatus)(0),                    // 152: discogs.SaleStatus
-	(SaleUpdateType)(0),                      // 153: gramophile.SaleUpdateType
-	(*proto.SaleParams)(nil),                 // 154: discogs.SaleParams
-	(*proto.User)(nil),                       // 155: discogs.User
-	(*GramophileConfig)(nil),                 // 156: gramophile.GramophileConfig
-	(*proto.Folder)(nil),                     // 157: discogs.Folder
-	(*FolderMove)(nil),                       // 158: gramophile.FolderMove
-	(*OrganisationSnapshot)(nil),             // 159: gramophile.OrganisationSnapshot
-	(*CollectionStats)(nil),                  // 160: gramophile.CollectionStats
-	(*SaleStats)(nil),                        // 161: gramophile.SaleStats
+	(*CachedInstance)(nil),                   // 146: gramophile.CachedInstance
+	(*CachedRelease)(nil),                    // 147: gramophile.CachedRelease
+	(*LocalCache)(nil),                       // 148: gramophile.LocalCache
+	nil,                                      // 149: gramophile.UpdateControl.LastBackfillEntry
+	nil,                                      // 150: gramophile.RecordCache.InstanceCacheEntry
+	nil,                                      // 151: gramophile.RecordCache.ReleaseCacheEntry
+	nil,                                      // 152: gramophile.LocalCache.InstancesEntry
+	nil,                                      // 153: gramophile.LocalCache.ReleasesEntry
+	(WantlistType)(0),                        // 154: gramophile.WantlistType
+	(*proto.Release)(nil),                    // 155: discogs.Release
+	(*proto.Price)(nil),                      // 156: discogs.Price
+	(proto.SaleStatus)(0),                    // 157: discogs.SaleStatus
+	(SaleUpdateType)(0),                      // 158: gramophile.SaleUpdateType
+	(*proto.SaleParams)(nil),                 // 159: discogs.SaleParams
+	(*proto.User)(nil),                       // 160: discogs.User
+	(*GramophileConfig)(nil),                 // 161: gramophile.GramophileConfig
+	(*proto.Folder)(nil),                     // 162: discogs.Folder
+	(*FolderMove)(nil),                       // 163: gramophile.FolderMove
+	(*OrganisationSnapshot)(nil),             // 164: gramophile.OrganisationSnapshot
+	(*CollectionStats)(nil),                  // 165: gramophile.CollectionStats
+	(*SaleStats)(nil),                        // 166: gramophile.SaleStats
 }
 var file_gramophile_proto_depIdxs = []int32{
 	6,   // 0: gramophile.DBChange.type:type_name -> gramophile.DBChange.Type
@@ -9844,37 +10139,37 @@ var file_gramophile_proto_depIdxs = []int32{
 	0,   // 7: gramophile.PrintMove.type:type_name -> gramophile.PrintMoveType
 	17,  // 8: gramophile.Location.before:type_name -> gramophile.Context
 	17,  // 9: gramophile.Location.after:type_name -> gramophile.Context
-	149, // 10: gramophile.Wantlist.type:type_name -> gramophile.WantlistType
+	154, // 10: gramophile.Wantlist.type:type_name -> gramophile.WantlistType
 	19,  // 11: gramophile.Wantlist.entries:type_name -> gramophile.WantlistEntry
 	20,  // 12: gramophile.Wantlist.global_filter:type_name -> gramophile.WantFilter
 	1,   // 13: gramophile.WantlistEntry.state:type_name -> gramophile.WantState
 	1,   // 14: gramophile.Want.state:type_name -> gramophile.WantState
 	1,   // 15: gramophile.Want.intended_state:type_name -> gramophile.WantState
 	20,  // 16: gramophile.Want.master_filter:type_name -> gramophile.WantFilter
-	146, // 17: gramophile.UpdateControl.lastBackfill:type_name -> gramophile.UpdateControl.LastBackfillEntry
+	149, // 17: gramophile.UpdateControl.lastBackfill:type_name -> gramophile.UpdateControl.LastBackfillEntry
 	24,  // 18: gramophile.RecordUpdates.updates:type_name -> gramophile.RecordUpdate
 	3,   // 19: gramophile.RecordUpdate.type:type_name -> gramophile.UpdateType
 	26,  // 20: gramophile.WantUpdate.updates:type_name -> gramophile.Update
 	27,  // 21: gramophile.Update.changes:type_name -> gramophile.Change
 	7,   // 22: gramophile.Change.type:type_name -> gramophile.Change.ChangeType
-	150, // 23: gramophile.Record.release:type_name -> discogs.Release
+	155, // 23: gramophile.Record.release:type_name -> discogs.Release
 	2,   // 24: gramophile.Record.issues:type_name -> gramophile.NoncomplianceIssue
 	4,   // 25: gramophile.Record.keep_status:type_name -> gramophile.KeepStatus
-	151, // 26: gramophile.Record.median_price:type_name -> discogs.Price
-	151, // 27: gramophile.Record.low_price:type_name -> discogs.Price
-	151, // 28: gramophile.Record.high_price:type_name -> discogs.Price
+	156, // 26: gramophile.Record.median_price:type_name -> discogs.Price
+	156, // 27: gramophile.Record.low_price:type_name -> discogs.Price
+	156, // 28: gramophile.Record.high_price:type_name -> discogs.Price
 	29,  // 29: gramophile.Record.digital_versions:type_name -> gramophile.DigitalVersion
 	30,  // 30: gramophile.Record.score_history:type_name -> gramophile.Score
 	8,   // 31: gramophile.DigitalVersion.digital_version_source:type_name -> gramophile.DigitalVersion.DigitalVersionSource
 	5,   // 32: gramophile.Score.listen_status:type_name -> gramophile.ListenStatus
-	152, // 33: gramophile.SaleInfo.sale_state:type_name -> discogs.SaleStatus
-	151, // 34: gramophile.SaleInfo.current_price:type_name -> discogs.Price
-	151, // 35: gramophile.SaleInfo.initial_price:type_name -> discogs.Price
-	151, // 36: gramophile.SaleInfo.median_price:type_name -> discogs.Price
-	151, // 37: gramophile.SaleInfo.low_price:type_name -> discogs.Price
+	157, // 33: gramophile.SaleInfo.sale_state:type_name -> discogs.SaleStatus
+	156, // 34: gramophile.SaleInfo.current_price:type_name -> discogs.Price
+	156, // 35: gramophile.SaleInfo.initial_price:type_name -> discogs.Price
+	156, // 36: gramophile.SaleInfo.median_price:type_name -> discogs.Price
+	156, // 37: gramophile.SaleInfo.low_price:type_name -> discogs.Price
 	32,  // 38: gramophile.SaleInfo.updates:type_name -> gramophile.PriceUpdate
-	153, // 39: gramophile.SaleInfo.sale_update_override:type_name -> gramophile.SaleUpdateType
-	151, // 40: gramophile.PriceUpdate.set_price:type_name -> discogs.Price
+	158, // 39: gramophile.SaleInfo.sale_update_override:type_name -> gramophile.SaleUpdateType
+	156, // 40: gramophile.PriceUpdate.set_price:type_name -> discogs.Price
 	4,   // 41: gramophile.Intent.keep:type_name -> gramophile.KeepStatus
 	5,   // 42: gramophile.Intent.new_score_listen:type_name -> gramophile.ListenStatus
 	9,   // 43: gramophile.Intent.set_oversize:type_name -> gramophile.Intent.SetOversize
@@ -9909,7 +10204,7 @@ var file_gramophile_proto_depIdxs = []int32{
 	57,  // 72: gramophile.QueueElement.sync_orders:type_name -> gramophile.SyncOrders
 	58,  // 73: gramophile.QueueElement.reconcile_sales:type_name -> gramophile.ReconcileSales
 	10,  // 74: gramophile.QueueElement.priority:type_name -> gramophile.QueueElement.Priority
-	154, // 75: gramophile.AddSale.saleParams:type_name -> discogs.SaleParams
+	159, // 75: gramophile.AddSale.saleParams:type_name -> discogs.SaleParams
 	3,   // 76: gramophile.FanoutHistory.type:type_name -> gramophile.UpdateType
 	3,   // 77: gramophile.RecordHistory.type:type_name -> gramophile.UpdateType
 	21,  // 78: gramophile.AddMasterWant.want:type_name -> gramophile.Want
@@ -9921,15 +10216,15 @@ var file_gramophile_proto_depIdxs = []int32{
 	36,  // 84: gramophile.ListResponse.elements:type_name -> gramophile.QueueElement
 	11,  // 85: gramophile.DrainRequest.drain_type:type_name -> gramophile.DrainRequest.DrainType
 	74,  // 86: gramophile.StoredUser.auth:type_name -> gramophile.GramophileAuth
-	155, // 87: gramophile.StoredUser.user:type_name -> discogs.User
-	156, // 88: gramophile.StoredUser.config:type_name -> gramophile.GramophileConfig
-	157, // 89: gramophile.StoredUser.folders:type_name -> discogs.Folder
-	158, // 90: gramophile.StoredUser.moves:type_name -> gramophile.FolderMove
+	160, // 87: gramophile.StoredUser.user:type_name -> discogs.User
+	161, // 88: gramophile.StoredUser.config:type_name -> gramophile.GramophileConfig
+	162, // 89: gramophile.StoredUser.folders:type_name -> discogs.Folder
+	163, // 90: gramophile.StoredUser.moves:type_name -> gramophile.FolderMove
 	22,  // 91: gramophile.StoredUser.updates:type_name -> gramophile.UpdateControl
 	12,  // 92: gramophile.StoredUser.state:type_name -> gramophile.StoredUser.UserState
 	76,  // 93: gramophile.UserLoginAttempts.attempts:type_name -> gramophile.UserLoginAttempt
 	74,  // 94: gramophile.GetLoginResponse.auth:type_name -> gramophile.GramophileAuth
-	156, // 95: gramophile.SetConfigRequest.config:type_name -> gramophile.GramophileConfig
+	161, // 95: gramophile.SetConfigRequest.config:type_name -> gramophile.GramophileConfig
 	33,  // 96: gramophile.SetIntentRequest.intent:type_name -> gramophile.Intent
 	92,  // 97: gramophile.GetRecordRequest.get_record_with_issue:type_name -> gramophile.GetRecordWithIssue
 	93,  // 98: gramophile.GetRecordRequest.get_record_to_listen_to:type_name -> gramophile.GetRecordToListenTo
@@ -9941,14 +10236,14 @@ var file_gramophile_proto_depIdxs = []int32{
 	31,  // 104: gramophile.RecordResponse.sale_info:type_name -> gramophile.SaleInfo
 	28,  // 105: gramophile.RecordSet.records:type_name -> gramophile.Record
 	89,  // 106: gramophile.GetRecordResponse.records:type_name -> gramophile.RecordResponse
-	159, // 107: gramophile.GetOrgResponse.snapshot:type_name -> gramophile.OrganisationSnapshot
-	149, // 108: gramophile.AddWantlistRequest.type:type_name -> gramophile.WantlistType
-	160, // 109: gramophile.GetStatsResponse.collection_stats:type_name -> gramophile.CollectionStats
-	161, // 110: gramophile.GetStatsResponse.sale_stats:type_name -> gramophile.SaleStats
-	154, // 111: gramophile.AddSaleRequest.params:type_name -> discogs.SaleParams
+	164, // 107: gramophile.GetOrgResponse.snapshot:type_name -> gramophile.OrganisationSnapshot
+	154, // 108: gramophile.AddWantlistRequest.type:type_name -> gramophile.WantlistType
+	165, // 109: gramophile.GetStatsResponse.collection_stats:type_name -> gramophile.CollectionStats
+	166, // 110: gramophile.GetStatsResponse.sale_stats:type_name -> gramophile.SaleStats
+	159, // 111: gramophile.AddSaleRequest.params:type_name -> discogs.SaleParams
 	31,  // 112: gramophile.GetSaleResponse.sales:type_name -> gramophile.SaleInfo
 	18,  // 113: gramophile.ListWantlistsResponse.lists:type_name -> gramophile.Wantlist
-	149, // 114: gramophile.UpdateWantlistRequest.new_type:type_name -> gramophile.WantlistType
+	154, // 114: gramophile.UpdateWantlistRequest.new_type:type_name -> gramophile.WantlistType
 	118, // 115: gramophile.GetWantsResponse.wants:type_name -> gramophile.WantResponse
 	21,  // 116: gramophile.WantResponse.want:type_name -> gramophile.Want
 	26,  // 117: gramophile.WantResponse.updates:type_name -> gramophile.Update
@@ -9962,74 +10257,78 @@ var file_gramophile_proto_depIdxs = []int32{
 	73,  // 125: gramophile.WaitlistUser.user:type_name -> gramophile.StoredUser
 	137, // 126: gramophile.GetWaitlistStatusResponse.users:type_name -> gramophile.WaitlistUser
 	16,  // 127: gramophile.LocateRecordResponse.locations:type_name -> gramophile.Location
-	147, // 128: gramophile.RecordCache.instance_cache:type_name -> gramophile.RecordCache.InstanceCacheEntry
-	148, // 129: gramophile.RecordCache.release_cache:type_name -> gramophile.RecordCache.ReleaseCacheEntry
+	150, // 128: gramophile.RecordCache.instance_cache:type_name -> gramophile.RecordCache.InstanceCacheEntry
+	151, // 129: gramophile.RecordCache.release_cache:type_name -> gramophile.RecordCache.ReleaseCacheEntry
 	144, // 130: gramophile.CollectionCache.records:type_name -> gramophile.CachedRecord
-	142, // 131: gramophile.RecordCache.InstanceCacheEntry.value:type_name -> gramophile.RecordCacheEntry
-	142, // 132: gramophile.RecordCache.ReleaseCacheEntry.value:type_name -> gramophile.RecordCacheEntry
-	67,  // 133: gramophile.QueueService.Enqueue:input_type -> gramophile.EnqueueRequest
-	67,  // 134: gramophile.QueueService.Execute:input_type -> gramophile.EnqueueRequest
-	69,  // 135: gramophile.QueueService.List:input_type -> gramophile.ListRequest
-	71,  // 136: gramophile.QueueService.Drain:input_type -> gramophile.DrainRequest
-	77,  // 137: gramophile.GramophileEService.GetURL:input_type -> gramophile.GetURLRequest
-	79,  // 138: gramophile.GramophileEService.GetLogin:input_type -> gramophile.GetLoginRequest
-	127, // 139: gramophile.GramophileEService.GetUser:input_type -> gramophile.GetUserRequest
-	81,  // 140: gramophile.GramophileEService.GetState:input_type -> gramophile.GetStateRequest
-	83,  // 141: gramophile.GramophileEService.SetConfig:input_type -> gramophile.SetConfigRequest
-	85,  // 142: gramophile.GramophileEService.SetIntent:input_type -> gramophile.SetIntentRequest
-	87,  // 143: gramophile.GramophileEService.GetRecord:input_type -> gramophile.GetRecordRequest
-	102, // 144: gramophile.GramophileEService.RefreshRecord:input_type -> gramophile.RefreshRecordRequest
-	96,  // 145: gramophile.GramophileEService.GetOrg:input_type -> gramophile.GetOrgRequest
-	98,  // 146: gramophile.GramophileEService.SetOrgSnapshot:input_type -> gramophile.SetOrgSnapshotRequest
-	121, // 147: gramophile.GramophileEService.AddWant:input_type -> gramophile.AddWantRequest
-	116, // 148: gramophile.GramophileEService.GetWants:input_type -> gramophile.GetWantsRequest
-	119, // 149: gramophile.GramophileEService.RefreshWant:input_type -> gramophile.RefreshWantRequest
-	125, // 150: gramophile.GramophileEService.GetWantlist:input_type -> gramophile.GetWantlistRequest
-	112, // 151: gramophile.GramophileEService.ListWantlists:input_type -> gramophile.ListWantlistsRequest
-	110, // 152: gramophile.GramophileEService.GetSale:input_type -> gramophile.GetSaleRequest
-	106, // 153: gramophile.GramophileEService.AddSale:input_type -> gramophile.AddSaleRequest
-	104, // 154: gramophile.GramophileEService.GetStats:input_type -> gramophile.GetStatsRequest
-	108, // 155: gramophile.GramophileEService.AddRecord:input_type -> gramophile.AddRecordRequest
-	140, // 156: gramophile.GramophileEService.LocateRecord:input_type -> gramophile.LocateRecordRequest
-	129, // 157: gramophile.GramophileService.GetUsers:input_type -> gramophile.GetUsersRequest
-	131, // 158: gramophile.GramophileService.DeleteUser:input_type -> gramophile.DeleteUserRequest
-	135, // 159: gramophile.GramophileService.Clean:input_type -> gramophile.CleanRequest
-	133, // 160: gramophile.GramophileService.UpgradeUser:input_type -> gramophile.UpgradeUserRequest
-	138, // 161: gramophile.GramophileService.GetWaitlistStatus:input_type -> gramophile.GetWaitlistStatusRequest
-	68,  // 162: gramophile.QueueService.Enqueue:output_type -> gramophile.EnqueueResponse
-	68,  // 163: gramophile.QueueService.Execute:output_type -> gramophile.EnqueueResponse
-	70,  // 164: gramophile.QueueService.List:output_type -> gramophile.ListResponse
-	72,  // 165: gramophile.QueueService.Drain:output_type -> gramophile.DrainResponse
-	78,  // 166: gramophile.GramophileEService.GetURL:output_type -> gramophile.GetURLResponse
-	80,  // 167: gramophile.GramophileEService.GetLogin:output_type -> gramophile.GetLoginResponse
-	128, // 168: gramophile.GramophileEService.GetUser:output_type -> gramophile.GetUserResponse
-	82,  // 169: gramophile.GramophileEService.GetState:output_type -> gramophile.GetStateResponse
-	84,  // 170: gramophile.GramophileEService.SetConfig:output_type -> gramophile.SetConfigResponse
-	86,  // 171: gramophile.GramophileEService.SetIntent:output_type -> gramophile.SetIntentResponse
-	95,  // 172: gramophile.GramophileEService.GetRecord:output_type -> gramophile.GetRecordResponse
-	103, // 173: gramophile.GramophileEService.RefreshRecord:output_type -> gramophile.RefreshRecordResponse
-	97,  // 174: gramophile.GramophileEService.GetOrg:output_type -> gramophile.GetOrgResponse
-	99,  // 175: gramophile.GramophileEService.SetOrgSnapshot:output_type -> gramophile.SetOrgSnapshotResponse
-	122, // 176: gramophile.GramophileEService.AddWant:output_type -> gramophile.AddWantResponse
-	117, // 177: gramophile.GramophileEService.GetWants:output_type -> gramophile.GetWantsResponse
-	120, // 178: gramophile.GramophileEService.RefreshWant:output_type -> gramophile.RefreshWantResponse
-	126, // 179: gramophile.GramophileEService.GetWantlist:output_type -> gramophile.GetWantlistResponse
-	113, // 180: gramophile.GramophileEService.ListWantlists:output_type -> gramophile.ListWantlistsResponse
-	111, // 181: gramophile.GramophileEService.GetSale:output_type -> gramophile.GetSaleResponse
-	107, // 182: gramophile.GramophileEService.AddSale:output_type -> gramophile.AddSaleResponse
-	105, // 183: gramophile.GramophileEService.GetStats:output_type -> gramophile.GetStatsResponse
-	109, // 184: gramophile.GramophileEService.AddRecord:output_type -> gramophile.AddRecordResponse
-	141, // 185: gramophile.GramophileEService.LocateRecord:output_type -> gramophile.LocateRecordResponse
-	130, // 186: gramophile.GramophileService.GetUsers:output_type -> gramophile.GetUsersResponse
-	132, // 187: gramophile.GramophileService.DeleteUser:output_type -> gramophile.DeleteUserResponse
-	136, // 188: gramophile.GramophileService.Clean:output_type -> gramophile.CleanResponse
-	134, // 189: gramophile.GramophileService.UpgradeUser:output_type -> gramophile.UpgradeUserResponse
-	139, // 190: gramophile.GramophileService.GetWaitlistStatus:output_type -> gramophile.GetWaitlistStatusResponse
-	162, // [162:191] is the sub-list for method output_type
-	133, // [133:162] is the sub-list for method input_type
-	133, // [133:133] is the sub-list for extension type_name
-	133, // [133:133] is the sub-list for extension extendee
-	0,   // [0:133] is the sub-list for field type_name
+	152, // 131: gramophile.LocalCache.instances:type_name -> gramophile.LocalCache.InstancesEntry
+	153, // 132: gramophile.LocalCache.releases:type_name -> gramophile.LocalCache.ReleasesEntry
+	142, // 133: gramophile.RecordCache.InstanceCacheEntry.value:type_name -> gramophile.RecordCacheEntry
+	142, // 134: gramophile.RecordCache.ReleaseCacheEntry.value:type_name -> gramophile.RecordCacheEntry
+	146, // 135: gramophile.LocalCache.InstancesEntry.value:type_name -> gramophile.CachedInstance
+	147, // 136: gramophile.LocalCache.ReleasesEntry.value:type_name -> gramophile.CachedRelease
+	67,  // 137: gramophile.QueueService.Enqueue:input_type -> gramophile.EnqueueRequest
+	67,  // 138: gramophile.QueueService.Execute:input_type -> gramophile.EnqueueRequest
+	69,  // 139: gramophile.QueueService.List:input_type -> gramophile.ListRequest
+	71,  // 140: gramophile.QueueService.Drain:input_type -> gramophile.DrainRequest
+	77,  // 141: gramophile.GramophileEService.GetURL:input_type -> gramophile.GetURLRequest
+	79,  // 142: gramophile.GramophileEService.GetLogin:input_type -> gramophile.GetLoginRequest
+	127, // 143: gramophile.GramophileEService.GetUser:input_type -> gramophile.GetUserRequest
+	81,  // 144: gramophile.GramophileEService.GetState:input_type -> gramophile.GetStateRequest
+	83,  // 145: gramophile.GramophileEService.SetConfig:input_type -> gramophile.SetConfigRequest
+	85,  // 146: gramophile.GramophileEService.SetIntent:input_type -> gramophile.SetIntentRequest
+	87,  // 147: gramophile.GramophileEService.GetRecord:input_type -> gramophile.GetRecordRequest
+	102, // 148: gramophile.GramophileEService.RefreshRecord:input_type -> gramophile.RefreshRecordRequest
+	96,  // 149: gramophile.GramophileEService.GetOrg:input_type -> gramophile.GetOrgRequest
+	98,  // 150: gramophile.GramophileEService.SetOrgSnapshot:input_type -> gramophile.SetOrgSnapshotRequest
+	121, // 151: gramophile.GramophileEService.AddWant:input_type -> gramophile.AddWantRequest
+	116, // 152: gramophile.GramophileEService.GetWants:input_type -> gramophile.GetWantsRequest
+	119, // 153: gramophile.GramophileEService.RefreshWant:input_type -> gramophile.RefreshWantRequest
+	125, // 154: gramophile.GramophileEService.GetWantlist:input_type -> gramophile.GetWantlistRequest
+	112, // 155: gramophile.GramophileEService.ListWantlists:input_type -> gramophile.ListWantlistsRequest
+	110, // 156: gramophile.GramophileEService.GetSale:input_type -> gramophile.GetSaleRequest
+	106, // 157: gramophile.GramophileEService.AddSale:input_type -> gramophile.AddSaleRequest
+	104, // 158: gramophile.GramophileEService.GetStats:input_type -> gramophile.GetStatsRequest
+	108, // 159: gramophile.GramophileEService.AddRecord:input_type -> gramophile.AddRecordRequest
+	140, // 160: gramophile.GramophileEService.LocateRecord:input_type -> gramophile.LocateRecordRequest
+	129, // 161: gramophile.GramophileService.GetUsers:input_type -> gramophile.GetUsersRequest
+	131, // 162: gramophile.GramophileService.DeleteUser:input_type -> gramophile.DeleteUserRequest
+	135, // 163: gramophile.GramophileService.Clean:input_type -> gramophile.CleanRequest
+	133, // 164: gramophile.GramophileService.UpgradeUser:input_type -> gramophile.UpgradeUserRequest
+	138, // 165: gramophile.GramophileService.GetWaitlistStatus:input_type -> gramophile.GetWaitlistStatusRequest
+	68,  // 166: gramophile.QueueService.Enqueue:output_type -> gramophile.EnqueueResponse
+	68,  // 167: gramophile.QueueService.Execute:output_type -> gramophile.EnqueueResponse
+	70,  // 168: gramophile.QueueService.List:output_type -> gramophile.ListResponse
+	72,  // 169: gramophile.QueueService.Drain:output_type -> gramophile.DrainResponse
+	78,  // 170: gramophile.GramophileEService.GetURL:output_type -> gramophile.GetURLResponse
+	80,  // 171: gramophile.GramophileEService.GetLogin:output_type -> gramophile.GetLoginResponse
+	128, // 172: gramophile.GramophileEService.GetUser:output_type -> gramophile.GetUserResponse
+	82,  // 173: gramophile.GramophileEService.GetState:output_type -> gramophile.GetStateResponse
+	84,  // 174: gramophile.GramophileEService.SetConfig:output_type -> gramophile.SetConfigResponse
+	86,  // 175: gramophile.GramophileEService.SetIntent:output_type -> gramophile.SetIntentResponse
+	95,  // 176: gramophile.GramophileEService.GetRecord:output_type -> gramophile.GetRecordResponse
+	103, // 177: gramophile.GramophileEService.RefreshRecord:output_type -> gramophile.RefreshRecordResponse
+	97,  // 178: gramophile.GramophileEService.GetOrg:output_type -> gramophile.GetOrgResponse
+	99,  // 179: gramophile.GramophileEService.SetOrgSnapshot:output_type -> gramophile.SetOrgSnapshotResponse
+	122, // 180: gramophile.GramophileEService.AddWant:output_type -> gramophile.AddWantResponse
+	117, // 181: gramophile.GramophileEService.GetWants:output_type -> gramophile.GetWantsResponse
+	120, // 182: gramophile.GramophileEService.RefreshWant:output_type -> gramophile.RefreshWantResponse
+	126, // 183: gramophile.GramophileEService.GetWantlist:output_type -> gramophile.GetWantlistResponse
+	113, // 184: gramophile.GramophileEService.ListWantlists:output_type -> gramophile.ListWantlistsResponse
+	111, // 185: gramophile.GramophileEService.GetSale:output_type -> gramophile.GetSaleResponse
+	107, // 186: gramophile.GramophileEService.AddSale:output_type -> gramophile.AddSaleResponse
+	105, // 187: gramophile.GramophileEService.GetStats:output_type -> gramophile.GetStatsResponse
+	109, // 188: gramophile.GramophileEService.AddRecord:output_type -> gramophile.AddRecordResponse
+	141, // 189: gramophile.GramophileEService.LocateRecord:output_type -> gramophile.LocateRecordResponse
+	130, // 190: gramophile.GramophileService.GetUsers:output_type -> gramophile.GetUsersResponse
+	132, // 191: gramophile.GramophileService.DeleteUser:output_type -> gramophile.DeleteUserResponse
+	136, // 192: gramophile.GramophileService.Clean:output_type -> gramophile.CleanResponse
+	134, // 193: gramophile.GramophileService.UpgradeUser:output_type -> gramophile.UpgradeUserResponse
+	139, // 194: gramophile.GramophileService.GetWaitlistStatus:output_type -> gramophile.GetWaitlistStatusResponse
+	166, // [166:195] is the sub-list for method output_type
+	137, // [137:166] is the sub-list for method input_type
+	137, // [137:137] is the sub-list for extension type_name
+	137, // [137:137] is the sub-list for extension extendee
+	0,   // [0:137] is the sub-list for field type_name
 }
 
 func init() { file_gramophile_proto_init() }
@@ -10087,7 +10386,7 @@ func file_gramophile_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gramophile_proto_rawDesc), len(file_gramophile_proto_rawDesc)),
 			NumEnums:      14,
-			NumMessages:   135,
+			NumMessages:   140,
 			NumExtensions: 0,
 			NumServices:   3,
 		},
