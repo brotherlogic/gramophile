@@ -843,3 +843,67 @@ func TestIntegration_ReturningUserStartup_ConfigureAndDefaultOrg(t *testing.T) {
 		t.Errorf("Expected placement 'New Order - Blue Monday' in StateOrgView, got:\n%s", m.View())
 	}
 }
+
+func TestIntegration_EmptyCollectionCacheReloadNoResync(t *testing.T) {
+	h := setupTUIIntegrationHarness(t)
+	authToken := "empty-collection-token"
+	seededUser := &pb.StoredUser{
+		User: &pbd.User{
+			DiscogsUserId: 456,
+			Username:      "emptycollector",
+		},
+		Auth:  &pb.GramophileAuth{Token: authToken},
+		State: pb.StoredUser_USER_STATE_LIVE,
+	}
+	if err := h.d.SaveUser(h.ctx, seededUser); err != nil {
+		t.Fatalf("Failed to save seeded user: %v", err)
+	}
+
+	cachePath := filepath.Join(t.TempDir(), "empty_unified_cache")
+
+	// First startup syncs 0 records and persists completed full sync
+	m1 := InitialModel(h.client, h.client, h.client)
+	m1.cacheManager = NewCacheManager(cachePath)
+	m1.tokenLoader = func() (string, error) { return authToken, nil }
+
+	next1, cmd1 := m1.Update(m1.Init()())
+	m1 = next1.(Model)
+	if m1.state != StateMainApp {
+		t.Fatalf("Expected StateMainApp on initial startup, got %v", m1.state)
+	}
+	if cmd1 == nil {
+		t.Fatalf("Expected startup commands for initial 0-record sync")
+	}
+	next1, _ = m1.Update(cmd1())
+	m1 = next1.(Model)
+	if m1.cacheStatus != CacheStatusReady {
+		t.Fatalf("Expected CacheStatusReady after initial 0-record sync, got %v", m1.cacheStatus)
+	}
+	if !m1.cacheManager.HasCompletedFullSync() {
+		t.Fatalf("Expected HasCompletedFullSync() to be true after initial 0-record sync")
+	}
+
+	// Second startup reloads the 0-record cache and stays Ready without triggering a re-sync
+	m2 := InitialModel(h.client, h.client, h.client)
+	m2.cacheManager = NewCacheManager(cachePath)
+	m2.tokenLoader = func() (string, error) { return authToken, nil }
+
+	next2, cmd2 := m2.Update(m2.Init()())
+	m2 = next2.(Model)
+	if m2.state != StateMainApp {
+		t.Fatalf("Expected StateMainApp on reload startup, got %v", m2.state)
+	}
+	if m2.cacheStatus != CacheStatusReady {
+		t.Errorf("Expected CacheStatusReady on reload of 0-record cache, got %v", m2.cacheStatus)
+	}
+	if !m2.cacheManager.HasCompletedFullSync() {
+		t.Errorf("Expected HasCompletedFullSync() to be true on reload")
+	}
+	if len(m2.collectionIndex) != 0 {
+		t.Errorf("Expected 0 records in collectionIndex, got %d", len(m2.collectionIndex))
+	}
+	if m2.cacheManager.GetStatus() == CacheStatusSyncing {
+		t.Errorf("Expected cacheManager NOT to enter CacheStatusSyncing on reload")
+	}
+	_ = cmd2
+}
