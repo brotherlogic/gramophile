@@ -120,7 +120,6 @@ type collectionFetchedMsg struct {
 }
 
 type cacheLoadedMsg struct {
-	cache   *pb.CollectionCache
 	records []*pb.Record
 	err     error
 }
@@ -428,7 +427,7 @@ func (m Model) fetchUserCmd() tea.Cmd {
 	}
 }
 
-func cachedToRecord(cr *pb.CachedRecord) *pb.Record {
+func cachedToRecord(cr *pb.CachedInstance) *pb.Record {
 	if cr == nil {
 		return nil
 	}
@@ -461,7 +460,6 @@ func (m Model) loadDiskCacheCmd() tea.Cmd {
 			records = append(records, cachedToRecord(cr))
 		}
 		return cacheLoadedMsg{
-			cache:   m.cacheManager.cache,
 			records: records,
 		}
 	}
@@ -496,7 +494,7 @@ func (m Model) syncCollectionCacheCmd() tea.Cmd {
 			}
 		}
 
-		var records []*pb.Record
+		records := []*pb.Record{}
 		if resp != nil {
 			for _, r := range resp.GetRecords() {
 				if r != nil && r.GetRecord() != nil {
@@ -646,7 +644,9 @@ func (m Model) handleStartup() (tea.Model, tea.Cmd) {
 
 			if m.cacheManager != nil {
 				if m.cacheManager.GetStatus() == CacheStatusUninitialized {
-					_ = m.cacheManager.LoadFromDisk()
+					if err := m.cacheManager.LoadFromDisk(); err != nil {
+						log.Printf("Cache load warning: %v", err)
+					}
 				}
 				if m.collectionIndex == nil {
 					cachedRecords := m.cacheManager.GetCachedRecords()
@@ -669,7 +669,7 @@ func (m Model) handleStartup() (tea.Model, tea.Cmd) {
 				cmds = append(cmds, m.fetchUserCmd())
 			}
 
-			hasValidCache := len(m.collectionIndex) > 0 && m.cacheManager != nil && m.cacheManager.GetStatus() != CacheStatusRebuilding
+			hasValidCache := m.cacheManager != nil && m.cacheManager.HasCompletedFullSync() && m.cacheManager.GetStatus() != CacheStatusRebuilding
 
 			if hasValidCache && !m.cacheManager.IsExpired(7*24*time.Hour) {
 				m.cacheStatus = CacheStatusReady
@@ -677,9 +677,13 @@ func (m Model) handleStartup() (tea.Model, tea.Cmd) {
 				return m, tea.Batch(cmds...)
 			}
 
-			m.cacheStatus = CacheStatusSyncing
-			if m.cacheManager != nil {
-				m.cacheManager.SetStatus(CacheStatusSyncing)
+			if m.cacheManager != nil && m.cacheManager.GetStatus() == CacheStatusRebuilding {
+				m.cacheStatus = CacheStatusRebuilding
+			} else {
+				m.cacheStatus = CacheStatusSyncing
+				if m.cacheManager != nil {
+					m.cacheManager.SetStatus(CacheStatusSyncing)
+				}
 			}
 			cmds = append(cmds, m.syncCollectionCacheCmd())
 			return m, tea.Batch(cmds...)
@@ -746,6 +750,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case cacheLoadedMsg:
 		if msg.err != nil {
 			log.Printf("Cache load warning: %v", msg.err)
+			if m.cacheManager != nil {
+				m.cacheStatus = CacheStatusSyncing
+				m.cacheManager.SetStatus(CacheStatusSyncing)
+				return m, m.syncCollectionCacheCmd()
+			}
 			return m, nil
 		}
 		if len(msg.records) > 0 {
@@ -754,9 +763,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.filterCollectionIndex()
 		}
 		if m.cacheManager != nil {
-			if m.cacheManager.IsExpired(7*24*time.Hour) || len(msg.records) == 0 {
-				m.cacheStatus = CacheStatusSyncing
-				m.cacheManager.SetStatus(CacheStatusSyncing)
+			if m.cacheManager.IsExpired(7*24*time.Hour) || !m.cacheManager.HasCompletedFullSync() || m.cacheManager.GetStatus() == CacheStatusRebuilding {
+				if m.cacheManager.GetStatus() == CacheStatusRebuilding {
+					m.cacheStatus = CacheStatusRebuilding
+				} else {
+					m.cacheStatus = CacheStatusSyncing
+					m.cacheManager.SetStatus(CacheStatusSyncing)
+				}
 				return m, m.syncCollectionCacheCmd()
 			}
 			m.cacheStatus = CacheStatusReady
@@ -2191,7 +2204,7 @@ func (m Model) fetchCollectionIndexCmd() tea.Cmd {
 		if err != nil {
 			return collectionFetchedMsg{err: err}
 		}
-		var records []*pb.Record
+		records := []*pb.Record{}
 		if resp != nil {
 			for _, r := range resp.GetRecords() {
 				if r != nil && r.GetRecord() != nil {

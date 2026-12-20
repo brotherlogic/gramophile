@@ -9,6 +9,7 @@ import (
 	"time"
 
 	pbd "github.com/brotherlogic/discogs/proto"
+	"github.com/brotherlogic/gramophile/localcache"
 	pb "github.com/brotherlogic/gramophile/proto"
 	protov2 "google.golang.org/protobuf/proto"
 )
@@ -32,37 +33,43 @@ func TestCacheLoad_ValidDiskFile(t *testing.T) {
 	filePath := filepath.Join(tempDir, "cache.pb")
 
 	now := time.Now().Unix()
-	cache := &pb.CollectionCache{
-		DiscogsUserId: 12345,
-		LastSyncTime:  now,
-		Records: []*pb.CachedRecord{
-			{
-				InstanceId:     101,
-				ReleaseId:      201,
-				Artist:         "Pink Floyd",
-				Title:          "The Dark Side of the Moon",
-				LastUpdatedTime: now,
+	cache := &pb.LocalCache{
+		SchemaVersion:    localcache.SchemaVersion,
+		LastFullSyncTime: now,
+		Instances: map[int64]*pb.CachedInstance{
+			101: {
+				InstanceId:        101,
+				ReleaseId:         201,
+				Artist:            "Pink Floyd",
+				Title:             "The Dark Side of the Moon",
+				LastUpdatedTime:   now,
+				ResolvedTimestamp: now,
+				InCollection:      true,
 			},
-			{
-				InstanceId:     102,
-				ReleaseId:      201,
-				Artist:         "Pink Floyd",
-				Title:          "The Dark Side of the Moon",
-				LastUpdatedTime: now,
+			102: {
+				InstanceId:        102,
+				ReleaseId:         201,
+				Artist:            "Pink Floyd",
+				Title:             "The Dark Side of the Moon",
+				LastUpdatedTime:   now,
+				ResolvedTimestamp: now,
+				InCollection:      true,
 			},
-			{
-				InstanceId:     103,
-				ReleaseId:      202,
-				Artist:         "Miles Davis",
-				Title:          "Kind of Blue",
-				LastUpdatedTime: now,
+			103: {
+				InstanceId:        103,
+				ReleaseId:         202,
+				Artist:            "Miles Davis",
+				Title:             "Kind of Blue",
+				LastUpdatedTime:   now,
+				ResolvedTimestamp: now,
+				InCollection:      true,
 			},
 		},
 	}
 
-	data, err := protov2.Marshal(cache)
+	data, err := localcache.Encode(cache)
 	if err != nil {
-		t.Fatalf("Failed to marshal sample cache: %v", err)
+		t.Fatalf("Failed to encode sample cache: %v", err)
 	}
 
 	if err := os.WriteFile(filePath, data, 0600); err != nil {
@@ -77,8 +84,13 @@ func TestCacheLoad_ValidDiskFile(t *testing.T) {
 	if cm.GetStatus() != CacheStatusReady {
 		t.Errorf("Expected CacheStatusReady, got %v", cm.GetStatus())
 	}
+	if !cm.HasCompletedFullSync() {
+		t.Errorf("Expected HasCompletedFullSync to be true for completed full sync")
+	}
 
-	rec101, ok := cm.GetByInstanceID(101)
+	var rec101 *pb.CachedInstance
+	var ok bool
+	rec101, ok = cm.GetByInstanceID(101)
 	if !ok || rec101 == nil {
 		t.Fatalf("Expected record with instance ID 101 to be found")
 	}
@@ -132,6 +144,10 @@ func TestCacheLoad_CorruptFileRecovery(t *testing.T) {
 	if len(cm.Search("")) != 0 {
 		t.Errorf("Expected search slice to be reset, got %d items", len(cm.Search("")))
 	}
+
+	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
+		t.Errorf("Expected corrupt file %s to be deleted from disk, stat err=%v", filePath, err)
+	}
 }
 
 func TestCacheSave_AtomicPermissions(t *testing.T) {
@@ -162,10 +178,15 @@ func TestCacheSave_AtomicPermissions(t *testing.T) {
 		t.Errorf("Expected file permissions 0600, got %#o", perm)
 	}
 
-	// Verify temporary file is cleaned up
-	tmpPath := filePath + ".tmp"
-	if _, err := os.Stat(tmpPath); !os.IsNotExist(err) {
-		t.Errorf("Expected tmp file %s to be cleaned up or renamed", tmpPath)
+	// Verify no temporary files are left behind
+	entries, err := os.ReadDir(filepath.Dir(filePath))
+	if err != nil {
+		t.Fatalf("Failed to read cache directory: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != filepath.Base(filePath) {
+			t.Errorf("Unexpected leftover file in cache directory: %s", entry.Name())
+		}
 	}
 
 	// Verify content on disk by loading in fresh manager
@@ -259,5 +280,161 @@ func TestCache_ConcurrentAccess(t *testing.T) {
 
 func TestConcurrentAccess(t *testing.T) {
 	TestCache_ConcurrentAccess(t)
+}
+
+func TestCacheLoad_LegacyFormatsRemoved(t *testing.T) {
+	tests := []struct {
+		name string
+		msg  protov2.Message
+	}{
+		{
+			name: "legacy CollectionCache",
+			msg: &pb.CollectionCache{
+				DiscogsUserId: 12345,
+				LastSyncTime:  time.Now().Unix(),
+				Records: []*pb.CachedRecord{
+					{InstanceId: 1, ReleaseId: 10, Artist: "A", Title: "B"},
+				},
+			},
+		},
+		{
+			name: "legacy RecordCache",
+			msg: &pb.RecordCache{
+				InstanceCache: map[int64]*pb.RecordCacheEntry{
+					1: {ArtistTitle: "A - B", ResolvedTimestamp: time.Now().Unix()},
+				},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			filePath := filepath.Join(t.TempDir(), "legacy_cache")
+			raw, err := protov2.Marshal(tc.msg)
+			if err != nil {
+				t.Fatalf("Failed to marshal legacy proto: %v", err)
+			}
+			if err := os.WriteFile(filePath, raw, 0600); err != nil {
+				t.Fatalf("Failed to write legacy cache file: %v", err)
+			}
+
+			cm := NewCacheManager(filePath)
+			cm.Populate([]*pb.Record{createSampleRecord(99, 199, "Seed", "Record")}, time.Now())
+
+			if err := cm.LoadFromDisk(); err != nil {
+				t.Fatalf("Expected LoadFromDisk() to return nil on legacy file, got %v", err)
+			}
+			if cm.GetStatus() != CacheStatusRebuilding {
+				t.Errorf("Expected CacheStatusRebuilding, got %v", cm.GetStatus())
+			}
+			if cm.HasCompletedFullSync() {
+				t.Errorf("Expected HasCompletedFullSync() to be false after legacy reset")
+			}
+			if len(cm.GetCachedRecords()) != 0 {
+				t.Errorf("Expected in-memory index to be cleared, got %d records", len(cm.GetCachedRecords()))
+			}
+			if _, err := os.Stat(filePath); !os.IsNotExist(err) {
+				t.Errorf("Expected legacy file to be deleted from disk, stat err=%v", err)
+			}
+		})
+	}
+}
+
+func TestCacheLoad_NotFound(t *testing.T) {
+	filePath := filepath.Join(t.TempDir(), "missing_cache")
+	cm := NewCacheManager(filePath)
+	if err := cm.LoadFromDisk(); err != nil {
+		t.Fatalf("Expected LoadFromDisk() to return nil for missing file, got %v", err)
+	}
+	if cm.GetStatus() != CacheStatusUninitialized {
+		t.Errorf("Expected CacheStatusUninitialized, got %v", cm.GetStatus())
+	}
+	if cm.HasCompletedFullSync() {
+		t.Errorf("Expected HasCompletedFullSync() to be false for missing file")
+	}
+}
+
+func TestCacheLoad_CLIPopulatedPreSync(t *testing.T) {
+	filePath := filepath.Join(t.TempDir(), "cli_presync_cache")
+	store := localcache.NewStore(filePath)
+	store.UpsertCLIInstance(701, &pbd.Release{
+		Id:      801,
+		Title:   "CLI Cached Album",
+		Artists: []*pbd.Artist{{Name: "CLI Artist"}},
+	})
+	if err := store.Save(); err != nil {
+		t.Fatalf("Failed to save CLI-populated store: %v", err)
+	}
+
+	cm := NewCacheManager(filePath)
+	if err := cm.LoadFromDisk(); err != nil {
+		t.Fatalf("Expected LoadFromDisk() to succeed on CLI-populated cache, got %v", err)
+	}
+	if cm.GetStatus() != CacheStatusUninitialized {
+		t.Errorf("Expected CacheStatusUninitialized for CLI-only pre-sync cache, got %v", cm.GetStatus())
+	}
+	if cm.HasCompletedFullSync() {
+		t.Errorf("Expected HasCompletedFullSync() to be false when LastFullSyncTime == 0")
+	}
+	if !cm.IsExpired(7 * 24 * time.Hour) {
+		t.Errorf("Expected IsExpired(7d) to be true when LastFullSyncTime == 0")
+	}
+	if recs := cm.GetCachedRecords(); len(recs) != 0 {
+		t.Errorf("Expected non-collection CLI entries to be excluded from GetCachedRecords(), got %d", len(recs))
+	}
+}
+
+func TestCacheLoad_EmptyCollectionCompletedSync(t *testing.T) {
+	filePath := filepath.Join(t.TempDir(), "empty_collection_cache")
+	cm := NewCacheManager(filePath)
+	cm.Populate(nil, time.Now())
+	if err := cm.SaveToDisk(); err != nil {
+		t.Fatalf("SaveToDisk failed: %v", err)
+	}
+
+	cm2 := NewCacheManager(filePath)
+	if err := cm2.LoadFromDisk(); err != nil {
+		t.Fatalf("LoadFromDisk failed: %v", err)
+	}
+	if cm2.GetStatus() != CacheStatusReady {
+		t.Errorf("Expected CacheStatusReady for completed 0-record sync, got %v", cm2.GetStatus())
+	}
+	if !cm2.HasCompletedFullSync() {
+		t.Errorf("Expected HasCompletedFullSync() to be true for completed 0-record sync")
+	}
+	if cm2.IsExpired(7 * 24 * time.Hour) {
+		t.Errorf("Expected IsExpired(7d) to be false for freshly completed 0-record sync")
+	}
+	if len(cm2.GetCachedRecords()) != 0 {
+		t.Errorf("Expected 0 cached records, got %d", len(cm2.GetCachedRecords()))
+	}
+}
+
+func TestCacheLoad_IOError(t *testing.T) {
+	dirPath := t.TempDir()
+	cm := NewCacheManager(dirPath)
+	if err := cm.LoadFromDisk(); err == nil {
+		t.Fatalf("Expected LoadFromDisk() to return an error when reading a directory")
+	}
+	if cm.GetStatus() != CacheStatusUninitialized {
+		t.Errorf("Expected CacheStatusUninitialized on I/O error, got %v", cm.GetStatus())
+	}
+	if _, err := os.Stat(dirPath); err != nil {
+		t.Errorf("Expected unreadable directory to remain untouched, got stat err=%v", err)
+	}
+}
+
+func TestDefaultCachePath(t *testing.T) {
+	got, err := DefaultCachePath()
+	if err != nil {
+		t.Fatalf("DefaultCachePath failed: %v", err)
+	}
+	want, err := localcache.DefaultCachePath()
+	if err != nil {
+		t.Fatalf("localcache.DefaultCachePath failed: %v", err)
+	}
+	if got != want {
+		t.Errorf("Expected DefaultCachePath()=%q, got %q", want, got)
+	}
 }
 

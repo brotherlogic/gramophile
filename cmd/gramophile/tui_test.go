@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	pbd "github.com/brotherlogic/discogs/proto"
+	"github.com/brotherlogic/gramophile/localcache"
 	pb "github.com/brotherlogic/gramophile/proto"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
@@ -17,6 +19,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	protov2 "google.golang.org/protobuf/proto"
 )
 
 type mockClient struct {
@@ -3940,5 +3943,283 @@ func TestTUI_TLSErrorRendering(t *testing.T) {
 			t.Errorf("Expected view to contain %q, got:\n%s", wantPrefix, view)
 		}
 	})
+}
+
+func TestTUI_CLIPopulatedPreSyncTriggersFullSync(t *testing.T) {
+	cachePath := filepath.Join(t.TempDir(), "cli_presync_cache")
+	store := localcache.NewStore(cachePath)
+	store.UpsertCLIInstance(2001, &pbd.Release{
+		Id:      1001,
+		Title:   "CLI Only Release",
+		Artists: []*pbd.Artist{{Name: "CLI Artist"}},
+	})
+	if err := store.Save(); err != nil {
+		t.Fatalf("Failed to save CLI pre-sync cache: %v", err)
+	}
+
+	syncedRecords := []*pb.Record{
+		{
+			Release: &pbd.Release{
+				Id:         3001,
+				InstanceId: 4001,
+				Title:      "Synced Album",
+				Artists:    []*pbd.Artist{{Name: "Synced Artist"}},
+			},
+			LastUpdateTime: time.Now().Unix(),
+		},
+	}
+
+	getAllCalls := 0
+	mock := &mockClient{
+		getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+			if req.GetGetAllRecords() {
+				getAllCalls++
+				return &pb.GetRecordResponse{
+					Records: []*pb.RecordResponse{{Record: syncedRecords[0]}},
+				}, nil
+			}
+			return &pb.GetRecordResponse{}, nil
+		},
+	}
+
+	// 1. Verify handleStartup triggers full sync on CLI-populated pre-sync cache
+	m := InitialModel(mock, mock, mock)
+	m.tokenLoader = func() (string, error) { return "valid-token", nil }
+	m.cacheManager = NewCacheManager(cachePath)
+
+	next, cmd := m.Update(m.Init()())
+	m = next.(Model)
+	if m.cacheManager.HasCompletedFullSync() {
+		t.Errorf("Expected HasCompletedFullSync() to be false before full TUI sync")
+	}
+	if m.cacheStatus != CacheStatusSyncing {
+		t.Errorf("Expected CacheStatusSyncing for CLI-only pre-sync cache, got %v", m.cacheStatus)
+	}
+	if cmd == nil {
+		t.Fatalf("Expected sync command on startup with CLI-only pre-sync cache")
+	}
+
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	if getAllCalls != 1 {
+		t.Errorf("Expected 1 GetAllRecords call, got %d", getAllCalls)
+	}
+	if m.cacheStatus != CacheStatusReady {
+		t.Errorf("Expected CacheStatusReady after sync, got %v", m.cacheStatus)
+	}
+	if !m.cacheManager.HasCompletedFullSync() {
+		t.Errorf("Expected HasCompletedFullSync() to be true after sync")
+	}
+	if len(m.collectionIndex) != 1 {
+		t.Errorf("Expected 1 synced record in collectionIndex, got %d", len(m.collectionIndex))
+	}
+
+	// 2. Verify loadDiskCacheCmd path also triggers full sync when LastFullSyncTime == 0
+	cliOnlyPath2 := filepath.Join(t.TempDir(), "cli_presync_cache2")
+	store2 := localcache.NewStore(cliOnlyPath2)
+	store2.UpsertCLIInstance(2002, &pbd.Release{Id: 1002, Title: "CLI Two", Artists: []*pbd.Artist{{Name: "Artist Two"}}})
+	if err := store2.Save(); err != nil {
+		t.Fatalf("Failed to save second CLI pre-sync cache: %v", err)
+	}
+
+	m2 := InitialModel(mock, mock, mock)
+	m2.cacheManager = NewCacheManager(cliOnlyPath2)
+	loadedMsg := m2.loadDiskCacheCmd()()
+	next2, syncCmd := m2.Update(loadedMsg)
+	m2 = next2.(Model)
+	if m2.cacheStatus != CacheStatusSyncing {
+		t.Errorf("Expected CacheStatusSyncing from cacheLoadedMsg on CLI-only cache, got %v", m2.cacheStatus)
+	}
+	if syncCmd == nil {
+		t.Fatalf("Expected sync command from cacheLoadedMsg on CLI-only cache")
+	}
+}
+
+func TestTUI_EmptyCollectionNoResyncLoop(t *testing.T) {
+	cachePath := filepath.Join(t.TempDir(), "empty_collection_cache")
+	getAllCalls := 0
+	mock := &mockClient{
+		getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+			if req.GetGetAllRecords() {
+				getAllCalls++
+				return &pb.GetRecordResponse{Records: nil}, nil
+			}
+			return &pb.GetRecordResponse{}, nil
+		},
+	}
+
+	// Initial startup with no cache runs sync once and persists empty completed sync
+	m1 := InitialModel(mock, mock, mock)
+	m1.tokenLoader = func() (string, error) { return "valid-token", nil }
+	m1.cacheManager = NewCacheManager(cachePath)
+
+	next, cmd := m1.Update(m1.Init()())
+	m1 = next.(Model)
+	if cmd == nil {
+		t.Fatalf("Expected initial sync command when no cache exists")
+	}
+	next, _ = m1.Update(cmd())
+	m1 = next.(Model)
+
+	if getAllCalls != 1 {
+		t.Fatalf("Expected 1 GetAllRecords call on initial sync, got %d", getAllCalls)
+	}
+	if m1.cacheStatus != CacheStatusReady {
+		t.Errorf("Expected CacheStatusReady after 0-record sync, got %v", m1.cacheStatus)
+	}
+	if !m1.cacheManager.HasCompletedFullSync() {
+		t.Errorf("Expected HasCompletedFullSync() to be true after 0-record sync")
+	}
+	if len(m1.collectionIndex) != 0 {
+		t.Errorf("Expected 0 records in collectionIndex, got %d", len(m1.collectionIndex))
+	}
+
+	// Reload on startup: should NOT re-sync
+	m2 := InitialModel(mock, mock, mock)
+	m2.tokenLoader = func() (string, error) { return "valid-token", nil }
+	m2.cacheManager = NewCacheManager(cachePath)
+
+	next2, cmd2 := m2.Update(m2.Init()())
+	m2 = next2.(Model)
+	if m2.cacheStatus != CacheStatusReady {
+		t.Errorf("Expected CacheStatusReady on reload of 0-record cache, got %v", m2.cacheStatus)
+	}
+	if cmd2 != nil {
+		_, _ = m2.Update(cmd2())
+	}
+	if getAllCalls != 1 {
+		t.Errorf("Expected NO second GetAllRecords call on 0-record cache reload, got %d", getAllCalls)
+	}
+
+	// Load via loadDiskCacheCmd: should NOT re-sync
+	m3 := InitialModel(mock, mock, mock)
+	m3.cacheManager = NewCacheManager(cachePath)
+	next3, cmd3 := m3.Update(m3.loadDiskCacheCmd()())
+	m3 = next3.(Model)
+	if m3.cacheStatus != CacheStatusReady {
+		t.Errorf("Expected CacheStatusReady on cacheLoadedMsg of 0-record cache, got %v", m3.cacheStatus)
+	}
+	if cmd3 != nil {
+		t.Errorf("Expected nil sync cmd on cacheLoadedMsg of freshly synced 0-record cache")
+	}
+}
+
+func TestTUI_LegacyAndCorruptCacheRebuilding(t *testing.T) {
+	legacyCollection, err := protov2.Marshal(&pb.CollectionCache{
+		LastSyncTime: time.Now().Unix(),
+		Records: []*pb.CachedRecord{
+			{InstanceId: 1, ReleaseId: 10, Artist: "Old", Title: "Record"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Failed to marshal legacy CollectionCache: %v", err)
+	}
+	legacyRecord, err := protov2.Marshal(&pb.RecordCache{
+		InstanceCache: map[int64]*pb.RecordCacheEntry{
+			1: {ArtistTitle: "Old - Record", ResolvedTimestamp: time.Now().Unix()},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Failed to marshal legacy RecordCache: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		raw  []byte
+	}{
+		{name: "legacy CollectionCache", raw: legacyCollection},
+		{name: "legacy RecordCache", raw: legacyRecord},
+		{name: "corrupt bytes", raw: []byte("corrupt-not-grmc")},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cachePath := filepath.Join(t.TempDir(), "bad_cache")
+			if err := os.WriteFile(cachePath, tc.raw, 0600); err != nil {
+				t.Fatalf("Failed to write bad cache file: %v", err)
+			}
+
+			getAllCalls := 0
+			mock := &mockClient{
+				getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+					if req.GetGetAllRecords() {
+						getAllCalls++
+						return &pb.GetRecordResponse{
+							Records: []*pb.RecordResponse{
+								{
+									Record: &pb.Record{
+										Release: &pbd.Release{
+											Id:         501,
+											InstanceId: 601,
+											Title:      "Rebuilt Album",
+											Artists:    []*pbd.Artist{{Name: "Rebuilt Artist"}},
+										},
+									},
+								},
+							},
+						}, nil
+					}
+					return &pb.GetRecordResponse{}, nil
+				},
+			}
+
+			m := InitialModel(mock, mock, mock)
+			m.tokenLoader = func() (string, error) { return "valid-token", nil }
+			m.cacheManager = NewCacheManager(cachePath)
+
+			next, cmd := m.Update(m.Init()())
+			m = next.(Model)
+
+			if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
+				t.Errorf("Expected bad cache file to be deleted before rebuild, stat err=%v", err)
+			}
+			if m.cacheStatus != CacheStatusRebuilding {
+				t.Errorf("Expected cacheStatus CacheStatusRebuilding, got %v", m.cacheStatus)
+			}
+			if m.cacheManager.GetStatus() != CacheStatusRebuilding {
+				t.Errorf("Expected CacheManager status CacheStatusRebuilding, got %v", m.cacheManager.GetStatus())
+			}
+			if cmd == nil {
+				t.Fatalf("Expected rebuild sync command")
+			}
+
+			next, _ = m.Update(cmd())
+			m = next.(Model)
+			if getAllCalls != 1 {
+				t.Errorf("Expected 1 GetAllRecords rebuild call, got %d", getAllCalls)
+			}
+			if m.cacheStatus != CacheStatusReady {
+				t.Errorf("Expected CacheStatusReady after rebuild, got %v", m.cacheStatus)
+			}
+			if !m.cacheManager.HasCompletedFullSync() {
+				t.Errorf("Expected HasCompletedFullSync() to be true after rebuild")
+			}
+
+			// Verify rewritten file reloads cleanly
+			cmReload := NewCacheManager(cachePath)
+			if err := cmReload.LoadFromDisk(); err != nil {
+				t.Fatalf("Expected rebuilt cache to reload cleanly, got %v", err)
+			}
+			if cmReload.GetStatus() != CacheStatusReady {
+				t.Errorf("Expected reloaded rebuilt cache status Ready, got %v", cmReload.GetStatus())
+			}
+
+			// Verify loadDiskCacheCmd path transitions to CacheStatusRebuilding
+			badPath2 := filepath.Join(t.TempDir(), "bad_cache_cmd")
+			if err := os.WriteFile(badPath2, tc.raw, 0600); err != nil {
+				t.Fatalf("Failed to write bad cache file: %v", err)
+			}
+			m2 := InitialModel(mock, mock, mock)
+			m2.cacheManager = NewCacheManager(badPath2)
+			next2, cmd2 := m2.Update(m2.loadDiskCacheCmd()())
+			m2 = next2.(Model)
+			if m2.cacheStatus != CacheStatusRebuilding {
+				t.Errorf("Expected CacheStatusRebuilding from cacheLoadedMsg, got %v", m2.cacheStatus)
+			}
+			if cmd2 == nil {
+				t.Errorf("Expected rebuild sync command from cacheLoadedMsg")
+			}
+		})
+	}
 }
 
