@@ -11,7 +11,7 @@ import (
 	pbd "github.com/brotherlogic/discogs/proto"
 	"github.com/brotherlogic/gramophile/localcache"
 	pb "github.com/brotherlogic/gramophile/proto"
-	protov2 "google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 func createSampleRecord(iid int64, releaseID int64, artist string, title string) *pb.Record {
@@ -282,39 +282,65 @@ func TestConcurrentAccess(t *testing.T) {
 	TestCache_ConcurrentAccess(t)
 }
 
+func buildLegacyCollectionCacheBytes() []byte {
+	var cachedRecord []byte
+	cachedRecord = protowire.AppendTag(cachedRecord, 1, protowire.VarintType)
+	cachedRecord = protowire.AppendVarint(cachedRecord, 1)
+	cachedRecord = protowire.AppendTag(cachedRecord, 2, protowire.BytesType)
+	cachedRecord = protowire.AppendString(cachedRecord, "A")
+	cachedRecord = protowire.AppendTag(cachedRecord, 3, protowire.BytesType)
+	cachedRecord = protowire.AppendString(cachedRecord, "B")
+	cachedRecord = protowire.AppendTag(cachedRecord, 4, protowire.VarintType)
+	cachedRecord = protowire.AppendVarint(cachedRecord, 10)
+
+	var out []byte
+	out = protowire.AppendTag(out, 1, protowire.VarintType)
+	out = protowire.AppendVarint(out, 12345)
+	out = protowire.AppendTag(out, 2, protowire.VarintType)
+	out = protowire.AppendVarint(out, uint64(time.Now().Unix()))
+	out = protowire.AppendTag(out, 3, protowire.BytesType)
+	out = protowire.AppendBytes(out, cachedRecord)
+	return out
+}
+
+func buildLegacyRecordCacheBytes() []byte {
+	var entry []byte
+	entry = protowire.AppendTag(entry, 1, protowire.BytesType)
+	entry = protowire.AppendString(entry, "A - B")
+	entry = protowire.AppendTag(entry, 2, protowire.VarintType)
+	entry = protowire.AppendVarint(entry, uint64(time.Now().Unix()))
+
+	var mapEntry []byte
+	mapEntry = protowire.AppendTag(mapEntry, 1, protowire.VarintType)
+	mapEntry = protowire.AppendVarint(mapEntry, 1)
+	mapEntry = protowire.AppendTag(mapEntry, 2, protowire.BytesType)
+	mapEntry = protowire.AppendBytes(mapEntry, entry)
+
+	var out []byte
+	out = protowire.AppendTag(out, 1, protowire.BytesType)
+	out = protowire.AppendBytes(out, mapEntry)
+	return out
+}
+
 func TestCacheLoad_LegacyFormatsRemoved(t *testing.T) {
 	tests := []struct {
 		name string
-		msg  protov2.Message
+		raw  []byte
 	}{
 		{
 			name: "legacy CollectionCache",
-			msg: &pb.CollectionCache{
-				DiscogsUserId: 12345,
-				LastSyncTime:  time.Now().Unix(),
-				Records: []*pb.CachedRecord{
-					{InstanceId: 1, ReleaseId: 10, Artist: "A", Title: "B"},
-				},
-			},
+			raw:  buildLegacyCollectionCacheBytes(),
 		},
 		{
 			name: "legacy RecordCache",
-			msg: &pb.RecordCache{
-				InstanceCache: map[int64]*pb.RecordCacheEntry{
-					1: {ArtistTitle: "A - B", ResolvedTimestamp: time.Now().Unix()},
-				},
-			},
+			raw:  buildLegacyRecordCacheBytes(),
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			filePath := filepath.Join(t.TempDir(), "legacy_cache")
-			raw, err := protov2.Marshal(tc.msg)
-			if err != nil {
-				t.Fatalf("Failed to marshal legacy proto: %v", err)
-			}
-			if err := os.WriteFile(filePath, raw, 0600); err != nil {
+			if err := os.WriteFile(filePath, tc.raw, 0600); err != nil {
 				t.Fatalf("Failed to write legacy cache file: %v", err)
 			}
 
