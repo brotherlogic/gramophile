@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
@@ -39,15 +38,7 @@ func resolveTargetRecord(ctx context.Context, client pb.GramophileEServiceClient
 				return val, nil
 			}
 		} else if location != nil && location.GetRecord() != "" && !strings.HasPrefix(location.GetRecord(), "Unknown") {
-			cacheManager.mu.Lock()
-			if cacheManager.data.GetReleaseCache() == nil {
-				cacheManager.data.ReleaseCache = make(map[int64]*pb.RecordCacheEntry)
-			}
-			cacheManager.data.GetReleaseCache()[releaseId] = &pb.RecordCacheEntry{
-				ArtistTitle:       location.GetRecord(),
-				ResolvedTimestamp: time.Now().Unix(),
-			}
-			cacheManager.mu.Unlock()
+			cacheManager.SetReleaseFallback(releaseId, location.GetRecord())
 			_ = cacheManager.Save()
 		}
 	}
@@ -76,15 +67,7 @@ func resolveContextRecord(ctx context.Context, client pb.GramophileEServiceClien
 				return val, nil
 			}
 		} else if c.GetRecord() != "" && !strings.HasPrefix(c.GetRecord(), "Unknown") {
-			cacheManager.mu.Lock()
-			if cacheManager.data.GetInstanceCache() == nil {
-				cacheManager.data.InstanceCache = make(map[int64]*pb.RecordCacheEntry)
-			}
-			cacheManager.data.GetInstanceCache()[c.GetIid()] = &pb.RecordCacheEntry{
-				ArtistTitle:       c.GetRecord(),
-				ResolvedTimestamp: time.Now().Unix(),
-			}
-			cacheManager.mu.Unlock()
+			cacheManager.SetInstanceFallback(c.GetIid(), c.GetRecord())
 			_ = cacheManager.Save()
 		}
 	}

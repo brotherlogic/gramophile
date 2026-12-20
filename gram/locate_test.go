@@ -10,6 +10,7 @@ import (
 	"time"
 
 	pbd "github.com/brotherlogic/discogs/proto"
+	"github.com/brotherlogic/gramophile/localcache"
 	pb "github.com/brotherlogic/gramophile/proto"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -170,20 +171,9 @@ func TestFormatLocationOutput_WithCache_QueryHit(t *testing.T) {
 	}
 
 	// Pre-populate with cached metadata differing from fallback location strings
-	mgr.mu.Lock()
-	mgr.data.ReleaseCache[999] = &pb.RecordCacheEntry{
-		ArtistTitle:       "The Beatles - Abbey Road (2019 Mix)",
-		ResolvedTimestamp: time.Now().Unix(),
-	}
-	mgr.data.InstanceCache[101] = &pb.RecordCacheEntry{
-		ArtistTitle:       "Pink Floyd - Dark Side of the Moon (50th Ann)",
-		ResolvedTimestamp: time.Now().Unix(),
-	}
-	mgr.data.InstanceCache[102] = &pb.RecordCacheEntry{
-		ArtistTitle:       "Queen - A Night at the Opera (Remaster)",
-		ResolvedTimestamp: time.Now().Unix(),
-	}
-	mgr.mu.Unlock()
+	mgr.SetReleaseFallback(999, "The Beatles - Abbey Road (2019 Mix)")
+	mgr.SetInstanceFallback(101, "Pink Floyd - Dark Side of the Moon (50th Ann)")
+	mgr.SetInstanceFallback(102, "Queen - A Night at the Opera (Remaster)")
 
 	loc := &pb.Location{
 		LocationName: "Vinyl Rack",
@@ -361,16 +351,8 @@ func TestRenderLocation_CacheHit_NoRPC(t *testing.T) {
 		t.Fatalf("NewRecordCacheManager failed: %v", err)
 	}
 
-	mgr.mu.Lock()
-	mgr.data.ReleaseCache[700] = &pb.RecordCacheEntry{
-		ArtistTitle:       "Cached Artist - Cached Target",
-		ResolvedTimestamp: time.Now().Unix(),
-	}
-	mgr.data.InstanceCache[401] = &pb.RecordCacheEntry{
-		ArtistTitle:       "Cached Artist - Cached Before",
-		ResolvedTimestamp: time.Now().Unix(),
-	}
-	mgr.mu.Unlock()
+	mgr.SetReleaseFallback(700, "Cached Artist - Cached Target")
+	mgr.SetInstanceFallback(401, "Cached Artist - Cached Before")
 
 	mock := &mockLocateClient{}
 
@@ -472,5 +454,78 @@ func TestRunLocate_EndToEnd(t *testing.T) {
 	}
 	if mock.GetRecordCallCount() != callsBeforeSecondRun {
 		t.Errorf("Expected no additional GetRecord calls on second run with cache, got %d calls", mock.GetRecordCallCount()-callsBeforeSecondRun)
+	}
+}
+
+func TestRenderLocation_WarmedByTUIFullSync(t *testing.T) {
+	ctx := context.Background()
+	tempDir := t.TempDir()
+	cachePath := filepath.Join(tempDir, "shared_cache")
+
+	store := localcache.NewStore(cachePath)
+	store.PopulateCollection([]*pb.Record{
+		{
+			Release: &pbd.Release{
+				Id:         700,
+				InstanceId: 7000,
+				Title:      "Abbey Road",
+				Artists:    []*pbd.Artist{{Name: "The Beatles"}},
+			},
+		},
+		{
+			Release: &pbd.Release{
+				Id:         4010,
+				InstanceId: 401,
+				Title:      "Dark Side of the Moon",
+				Artists:    []*pbd.Artist{{Name: "Pink Floyd"}},
+			},
+		},
+		{
+			Release: &pbd.Release{
+				Id:         4020,
+				InstanceId: 402,
+				Title:      "A Night at the Opera",
+				Artists:    []*pbd.Artist{{Name: "Queen"}},
+			},
+		},
+	}, time.Now())
+	if err := store.Save(); err != nil {
+		t.Fatalf("store.Save failed: %v", err)
+	}
+
+	mgr, err := NewRecordCacheManager(cachePath)
+	if err != nil {
+		t.Fatalf("NewRecordCacheManager failed: %v", err)
+	}
+
+	mock := &mockLocateClient{
+		getRecordFunc: func(ctx context.Context, in *pb.GetRecordRequest, opts ...grpc.CallOption) (*pb.GetRecordResponse, error) {
+			t.Fatalf("GetRecord should not be called when warmed by TUI full sync")
+			return nil, nil
+		},
+	}
+
+	loc := &pb.Location{
+		LocationName: "Shared Shelf",
+		Slot:         2,
+		Before:       []*pb.Context{{Iid: 401}},
+		After:        []*pb.Context{{Iid: 402}},
+	}
+
+	var buf bytes.Buffer
+	renderer := NewTerminalRenderer(&buf, WithTTY(false))
+
+	out, err := renderLocation(ctx, mock, loc, 700, mgr, renderer)
+	if err != nil {
+		t.Fatalf("renderLocation failed: %v", err)
+	}
+
+	if mock.GetRecordCallCount() != 0 {
+		t.Errorf("Expected 0 RPC calls when warmed by TUI full sync, got %d", mock.GetRecordCallCount())
+	}
+
+	expected := "The Beatles - Abbey Road is in Shared Shelf, Slot 2 (67 %):\n\nPink Floyd - Dark Side of the Moon\nThe Beatles - Abbey Road\nQueen - A Night at the Opera\n\n"
+	if out != expected {
+		t.Errorf("renderLocation output mismatch.\nGot:\n%q\nWant:\n%q", out, expected)
 	}
 }
