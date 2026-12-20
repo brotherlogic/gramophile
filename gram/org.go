@@ -8,10 +8,9 @@ import (
 	"time"
 
 	pbd "github.com/brotherlogic/discogs/proto"
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 )
 
@@ -119,10 +118,11 @@ func renderOrgPlacements(ctx context.Context, client pb.GramophileEServiceClient
 }
 
 func executeOrg(ctx context.Context, args []string) error {
-	conn, err := grpc.Dial("gramophile-grpc.brotherlogic-backend.com:80", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, _, err := gramclient.NewClient()
 	if err != nil {
 		return fmt.Errorf("unable to dial gramophile: %w", err)
 	}
+	defer conn.Close()
 
 	if len(args) > 1 {
 		orgFlags := flag.NewFlagSet("orgflags", flag.ExitOnError)

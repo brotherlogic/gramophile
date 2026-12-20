@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"os"
 	"time"
 
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
 
 	"google.golang.org/grpc/metadata"
@@ -41,10 +43,16 @@ func buildContext() (context.Context, context.CancelFunc, error) {
 	return ctx, cancel, nil
 }
 
-func main() {
-	ctx, cancel, err := buildContext()
+func runCLI(args []string, modules []*CLIModule, buildCtx func() (context.Context, context.CancelFunc, error), stdout, stderr io.Writer) int {
+	host, err := gramclient.Host()
 	if err != nil {
-		fmt.Printf("Failure to read gramophile settings (they may not exist), falling back to no auth (%v)\n", err)
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
+	}
+
+	ctx, cancel, err := buildCtx()
+	if err != nil {
+		fmt.Fprintf(stdout, "Failure to read gramophile settings (they may not exist), falling back to no auth (%v)\n", err)
 		ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
 	}
 	defer cancel()
@@ -52,8 +60,41 @@ func main() {
 	t := time.Now()
 	defer func() {
 		val, _ := metadata.FromIncomingContext(ctx)
-		fmt.Printf("\nComplete in %v (%v)\n", time.Since(t), val["backend-time"])
+		fmt.Fprintf(stdout, "\nComplete in %v (%v)\n", time.Since(t), val["backend-time"])
 	}()
+
+	var commands []string
+	for _, module := range modules {
+		commands = append(commands, module.Command)
+	}
+	if len(args) < 2 {
+		fmt.Fprintf(stderr, "Usage: gram <command> [args] (available: %v)\n", commands)
+		return 1
+	}
+
+	for _, module := range modules {
+		if module.Command == args[1] {
+			if len(args) > 2 && args[2] == "help" {
+				fmt.Fprintf(stdout, "%v\n", module.Help)
+				return 0
+			}
+
+			modArgs := []string{}
+			if len(args) > 2 {
+				modArgs = args[2:]
+			}
+			if err := module.Execute(ctx, modArgs); err != nil {
+				fmt.Fprintf(stdout, "Error running %v -> %v", args[1], gramclient.DescribeError(host, err))
+			}
+			return 0
+		}
+	}
+
+	fmt.Fprintf(stdout, "Unable to run command %v from %v\n", args[1], commands)
+	return 0
+}
+
+func main() {
 	modules := []*CLIModule{GetLogin(),
 		GetGetUser(), GetGetSate(),
 		GetGetRecord(),
@@ -79,30 +120,7 @@ func main() {
 		GetPackageScore(),
 		GetSaleCandidate()}
 
-	var commands []string
-	for _, module := range modules {
-		commands = append(commands, module.Command)
-		if module.Command == os.Args[1] {
-			if len(os.Args) > 2 && os.Args[2] == "help" {
-				fmt.Printf("%v\n", module.Help)
-				return
-			}
-
-			if len(os.Args) > 2 {
-				err := module.Execute(ctx, os.Args[2:])
-				if err != nil {
-					fmt.Printf("Error running %v -> %v", os.Args[1], err)
-				}
-				return
-			} else {
-				err := module.Execute(ctx, []string{})
-				if err != nil {
-					fmt.Printf("Error running %v -> %v", os.Args[1], err)
-				}
-				return
-			}
-		}
+	if code := runCLI(os.Args, modules, buildContext, os.Stdout, os.Stderr); code != 0 {
+		os.Exit(code)
 	}
-
-	fmt.Printf("Unable to run command %v from %v\n", os.Args[1], commands)
 }

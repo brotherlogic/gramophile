@@ -8,9 +8,8 @@ import (
 	"runtime/debug"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
 )
 
@@ -52,17 +51,8 @@ func resolveVersion() string {
 	return "dev"
 }
 
-func getHost() string {
-	host := os.Getenv("GRAMOPHILE_HOST")
-	if host == "" {
-		host = "gramophile-grpc.brotherlogic-backend.com:80"
-	}
-	return host
-}
-
 func main() {
-	host := getHost()
-	conn, err := grpc.NewClient(host, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, host, err := gramclient.NewClient()
 	if err != nil {
 		log.Fatalf("Failed to dial gramophile: %v", err)
 	}
@@ -70,6 +60,7 @@ func main() {
 
 	client := pb.NewGramophileEServiceClient(conn)
 	m := InitialModel(client, client, client)
+	m.host = host
 	m.version = resolveVersion()
 	m.updater = NewGitHubUpdater()
 	p := tea.NewProgram(m)

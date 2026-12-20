@@ -7,10 +7,9 @@ import (
 	"time"
 
 	pbgd "github.com/brotherlogic/discogs/proto"
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -31,10 +30,11 @@ func lightPrint(r *pb.Record) {
 }
 
 func executeGetRecord(ctx context.Context, args []string) error {
-	conn, err := grpc.Dial("gramophile-grpc.brotherlogic-backend.com:80", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, _, err := gramclient.NewClient()
 	if err != nil {
 		return err
 	}
+	defer conn.Close()
 
 	idSet := flag.NewFlagSet("ids", flag.ExitOnError)
 	var id = idSet.Int("id", 0, "Id of record to get")

@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -61,25 +62,36 @@ type sortingElement struct {
 	labelCatno string
 }
 
-func (o *Org) getLabel(ctx context.Context, r *pb.Record, c *pb.Organisation, ws []*pb.LabelWeight) string {
-	// Release has no labels
-	if len(r.GetRelease().GetLabels()) == 0 {
+// ResolvePrimaryLabel resolves the primary label name for a record using
+// case-insensitive alphabetical tie-breaking and LabelRanking weight overrides,
+// without mutating the caller's labels slice and preserving original casing.
+func ResolvePrimaryLabel(r *pb.Record, ws []*pb.LabelWeight) string {
+	if r == nil || len(r.GetRelease().GetLabels()) == 0 {
 		return ""
 	}
 
-	bestWeight := float32(0.5)
-	bestLabel := r.GetRelease().GetLabels()[0]
+	sorted := slices.Clone(r.GetRelease().GetLabels())
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return strings.ToLower(sorted[i].GetName()) < strings.ToLower(sorted[j].GetName())
+	})
 
-	for _, label := range r.GetRelease().GetLabels()[1:] {
+	bestWeight := float32(0.5)
+	bestLabel := sorted[0]
+
+	for _, label := range sorted[1:] {
 		for _, weight := range ws {
-			if weight.GetLabelId() == label.GetId() && (weight.GetWeight()) > bestWeight {
+			if weight.GetLabelId() == label.GetId() && weight.GetWeight() > bestWeight {
 				bestLabel = label
 				bestWeight = weight.GetWeight()
 			}
 		}
 	}
 
-	return strings.ToLower(bestLabel.GetName())
+	return bestLabel.GetName()
+}
+
+func (o *Org) getLabel(ctx context.Context, r *pb.Record, c *pb.Organisation, ws []*pb.LabelWeight) string {
+	return strings.ToLower(ResolvePrimaryLabel(r, ws))
 }
 
 func (o *Org) getArtistYear(ctx context.Context, r *pb.Record) string {

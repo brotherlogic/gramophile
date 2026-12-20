@@ -2,27 +2,46 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"testing"
 )
 
-func TestGetHost_Default(t *testing.T) {
-	os.Unsetenv("GRAMOPHILE_HOST")
-	expected := "gramophile-grpc.brotherlogic-backend.com:80"
-	actual := getHost()
-	if actual != expected {
-		t.Errorf("Expected host %q, got %q", expected, actual)
+func TestNoInsecureDialInTUI(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatalf("glob failed: %v", err)
+	}
+
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("unable to read %v: %v", f, err)
+		}
+		content := string(data)
+		if strings.Contains(content, "insecure.NewCredentials") {
+			t.Errorf("%v uses insecure.NewCredentials; use gramclient.NewClient() for the public host", f)
+		}
+		if strings.Contains(content, "brotherlogic-backend.com:80") {
+			t.Errorf("%v references plaintext brotherlogic-backend.com:80; use gramclient.NewClient()", f)
+		}
 	}
 }
 
-func TestGetHost_EnvOverride(t *testing.T) {
-	customHost := "localhost:8080"
-	os.Setenv("GRAMOPHILE_HOST", customHost)
-	defer os.Unsetenv("GRAMOPHILE_HOST")
-
-	actual := getHost()
-	if actual != customHost {
-		t.Errorf("Expected host %q, got %q", customHost, actual)
+func TestMainUsesGramclient(t *testing.T) {
+	data, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatalf("unable to read main.go: %v", err)
+	}
+	content := string(data)
+	for _, want := range []string{"gramclient.NewClient()", "defer conn.Close()", "m.host ="} {
+		if !strings.Contains(content, want) {
+			t.Errorf("main.go should contain %q", want)
+		}
 	}
 }
 

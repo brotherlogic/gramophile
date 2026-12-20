@@ -7,9 +7,8 @@ import (
 	"time"
 
 	pbgd "github.com/brotherlogic/discogs/proto"
+	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 func GetSales() *CLIModule {
@@ -40,10 +39,11 @@ func printSale(s *pb.SaleInfo) {
 }
 
 func executeSales(ctx context.Context, args []string) error {
-	conn, err := grpc.Dial("gramophile-grpc.brotherlogic-backend.com:80", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, _, err := gramclient.NewClient()
 	if err != nil {
 		return err
 	}
+	defer conn.Close()
 
 	salesSet := flag.NewFlagSet("sales", flag.ExitOnError)
 	all := salesSet.Bool("all", false, "Show all sales including inactive/sold")
