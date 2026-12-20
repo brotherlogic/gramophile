@@ -19,7 +19,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	protov2 "google.golang.org/protobuf/proto"
 )
 
 type mockClient struct {
@@ -4105,23 +4104,8 @@ func TestTUI_EmptyCollectionNoResyncLoop(t *testing.T) {
 }
 
 func TestTUI_LegacyAndCorruptCacheRebuilding(t *testing.T) {
-	legacyCollection, err := protov2.Marshal(&pb.CollectionCache{
-		LastSyncTime: time.Now().Unix(),
-		Records: []*pb.CachedRecord{
-			{InstanceId: 1, ReleaseId: 10, Artist: "Old", Title: "Record"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("Failed to marshal legacy CollectionCache: %v", err)
-	}
-	legacyRecord, err := protov2.Marshal(&pb.RecordCache{
-		InstanceCache: map[int64]*pb.RecordCacheEntry{
-			1: {ArtistTitle: "Old - Record", ResolvedTimestamp: time.Now().Unix()},
-		},
-	})
-	if err != nil {
-		t.Fatalf("Failed to marshal legacy RecordCache: %v", err)
-	}
+	legacyCollection := buildLegacyCollectionCacheBytes()
+	legacyRecord := buildLegacyRecordCacheBytes()
 
 	tests := []struct {
 		name string

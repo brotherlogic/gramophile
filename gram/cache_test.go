@@ -18,7 +18,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 type mockGramophileClient struct {
@@ -435,26 +435,49 @@ func captureStderr(t *testing.T, fn func()) string {
 	return string(out)
 }
 
-func TestCache_CorruptAndLegacyFileRecovery(t *testing.T) {
-	legacyRecordBytes, err := proto.Marshal(&pb.RecordCache{
-		InstanceCache: map[int64]*pb.RecordCacheEntry{
-			1: {ArtistTitle: "Legacy - Record", ResolvedTimestamp: time.Now().Unix()},
-		},
-	})
-	if err != nil {
-		t.Fatalf("marshal legacy RecordCache failed: %v", err)
-	}
+func buildLegacyRecordCacheBytes() []byte {
+	var entry []byte
+	entry = protowire.AppendTag(entry, 1, protowire.BytesType)
+	entry = protowire.AppendString(entry, "Legacy - Record")
+	entry = protowire.AppendTag(entry, 2, protowire.VarintType)
+	entry = protowire.AppendVarint(entry, uint64(time.Now().Unix()))
 
-	legacyCollectionBytes, err := proto.Marshal(&pb.CollectionCache{
-		DiscogsUserId: 123,
-		LastSyncTime:  time.Now().Unix(),
-		Records: []*pb.CachedRecord{
-			{InstanceId: 2, ReleaseId: 20, Artist: "Legacy", Title: "Collection"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("marshal legacy CollectionCache failed: %v", err)
-	}
+	var mapEntry []byte
+	mapEntry = protowire.AppendTag(mapEntry, 1, protowire.VarintType)
+	mapEntry = protowire.AppendVarint(mapEntry, 1)
+	mapEntry = protowire.AppendTag(mapEntry, 2, protowire.BytesType)
+	mapEntry = protowire.AppendBytes(mapEntry, entry)
+
+	var out []byte
+	out = protowire.AppendTag(out, 1, protowire.BytesType)
+	out = protowire.AppendBytes(out, mapEntry)
+	return out
+}
+
+func buildLegacyCollectionCacheBytes() []byte {
+	var cachedRecord []byte
+	cachedRecord = protowire.AppendTag(cachedRecord, 1, protowire.VarintType)
+	cachedRecord = protowire.AppendVarint(cachedRecord, 2)
+	cachedRecord = protowire.AppendTag(cachedRecord, 2, protowire.BytesType)
+	cachedRecord = protowire.AppendString(cachedRecord, "Legacy")
+	cachedRecord = protowire.AppendTag(cachedRecord, 3, protowire.BytesType)
+	cachedRecord = protowire.AppendString(cachedRecord, "Collection")
+	cachedRecord = protowire.AppendTag(cachedRecord, 4, protowire.VarintType)
+	cachedRecord = protowire.AppendVarint(cachedRecord, 20)
+
+	var out []byte
+	out = protowire.AppendTag(out, 1, protowire.VarintType)
+	out = protowire.AppendVarint(out, 123)
+	out = protowire.AppendTag(out, 2, protowire.VarintType)
+	out = protowire.AppendVarint(out, uint64(time.Now().Unix()))
+	out = protowire.AppendTag(out, 3, protowire.BytesType)
+	out = protowire.AppendBytes(out, cachedRecord)
+	return out
+}
+
+func TestCache_CorruptAndLegacyFileRecovery(t *testing.T) {
+	legacyRecordBytes := buildLegacyRecordCacheBytes()
+	legacyCollectionBytes := buildLegacyCollectionCacheBytes()
 
 	cases := []struct {
 		name string
