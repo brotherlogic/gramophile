@@ -601,3 +601,168 @@ func TestPrintMoveLabelAndGroupedIids(t *testing.T) {
 	}
 }
 
+func TestLocateRecordProtoFields(t *testing.T) {
+	t.Run("populated Location round-trip", func(t *testing.T) {
+		loc := &Location{
+			LocationName: "Main",
+			Shelf:        "Shelf A",
+			Slot:         2,
+			Record:       "Artist - Title",
+			SlotIndex:    3,
+			SlotTotal:    10,
+		}
+
+		if loc.GetSlotIndex() != 3 {
+			t.Errorf("Expected SlotIndex 3, got %d", loc.GetSlotIndex())
+		}
+		if loc.GetSlotTotal() != 10 {
+			t.Errorf("Expected SlotTotal 10, got %d", loc.GetSlotTotal())
+		}
+
+		data, err := protov2.Marshal(loc)
+		if err != nil {
+			t.Fatalf("Failed to marshal Location: %v", err)
+		}
+
+		unmarshaled := &Location{}
+		if err := protov2.Unmarshal(data, unmarshaled); err != nil {
+			t.Fatalf("Failed to unmarshal Location: %v", err)
+		}
+
+		if !protov2.Equal(loc, unmarshaled) {
+			t.Errorf("Unmarshaled Location does not match original.\ngot:  %+v\nwant: %+v", unmarshaled, loc)
+		}
+		if unmarshaled.GetSlotIndex() != 3 {
+			t.Errorf("Expected unmarshaled SlotIndex 3, got %d", unmarshaled.GetSlotIndex())
+		}
+		if unmarshaled.GetSlotTotal() != 10 {
+			t.Errorf("Expected unmarshaled SlotTotal 10, got %d", unmarshaled.GetSlotTotal())
+		}
+		if unmarshaled.GetLocationName() != "Main" || unmarshaled.GetShelf() != "Shelf A" || unmarshaled.GetSlot() != 2 || unmarshaled.GetRecord() != "Artist - Title" {
+			t.Errorf("Legacy Location fields not preserved: %+v", unmarshaled)
+		}
+	})
+
+	t.Run("omitted Location fields default to zero", func(t *testing.T) {
+		legacy := &Location{
+			LocationName: "Main",
+			Shelf:        "Shelf A",
+			Slot:         2,
+			Record:       "Artist - Title",
+		}
+
+		data, err := protov2.Marshal(legacy)
+		if err != nil {
+			t.Fatalf("Failed to marshal legacy Location: %v", err)
+		}
+
+		unmarshaled := &Location{}
+		if err := protov2.Unmarshal(data, unmarshaled); err != nil {
+			t.Fatalf("Failed to unmarshal legacy Location: %v", err)
+		}
+
+		if unmarshaled.GetSlotIndex() != 0 {
+			t.Errorf("Expected default SlotIndex 0, got %d", unmarshaled.GetSlotIndex())
+		}
+		if unmarshaled.GetSlotTotal() != 0 {
+			t.Errorf("Expected default SlotTotal 0, got %d", unmarshaled.GetSlotTotal())
+		}
+		if unmarshaled.GetLocationName() != "Main" || unmarshaled.GetShelf() != "Shelf A" || unmarshaled.GetSlot() != 2 || unmarshaled.GetRecord() != "Artist - Title" {
+			t.Errorf("Legacy Location fields not preserved: %+v", unmarshaled)
+		}
+
+		emptyData, err := protov2.Marshal(&Location{})
+		if err != nil {
+			t.Fatalf("Failed to marshal empty Location: %v", err)
+		}
+		emptyUnmarshaled := &Location{}
+		if err := protov2.Unmarshal(emptyData, emptyUnmarshaled); err != nil {
+			t.Fatalf("Failed to unmarshal empty Location: %v", err)
+		}
+		if emptyUnmarshaled.GetSlotIndex() != 0 || emptyUnmarshaled.GetSlotTotal() != 0 {
+			t.Errorf("Expected empty Location SlotIndex/SlotTotal to be 0, got %d/%d", emptyUnmarshaled.GetSlotIndex(), emptyUnmarshaled.GetSlotTotal())
+		}
+	})
+
+	t.Run("populated LocateRecordRequest round-trip", func(t *testing.T) {
+		req := &LocateRecordRequest{
+			ReleaseId:  12345,
+			InstanceId: 67890,
+		}
+
+		if req.GetReleaseId() != 12345 {
+			t.Errorf("Expected ReleaseId 12345, got %d", req.GetReleaseId())
+		}
+		if req.GetInstanceId() != 67890 {
+			t.Errorf("Expected InstanceId 67890, got %d", req.GetInstanceId())
+		}
+
+		data, err := protov2.Marshal(req)
+		if err != nil {
+			t.Fatalf("Failed to marshal LocateRecordRequest: %v", err)
+		}
+
+		unmarshaled := &LocateRecordRequest{}
+		if err := protov2.Unmarshal(data, unmarshaled); err != nil {
+			t.Fatalf("Failed to unmarshal LocateRecordRequest: %v", err)
+		}
+
+		if !protov2.Equal(req, unmarshaled) {
+			t.Errorf("Unmarshaled LocateRecordRequest does not match original.\ngot:  %+v\nwant: %+v", unmarshaled, req)
+		}
+		if unmarshaled.GetReleaseId() != 12345 || unmarshaled.GetInstanceId() != 67890 {
+			t.Errorf("Expected ReleaseId 12345 and InstanceId 67890, got %d and %d", unmarshaled.GetReleaseId(), unmarshaled.GetInstanceId())
+		}
+	})
+
+	t.Run("omitted LocateRecordRequest instance_id defaults to zero", func(t *testing.T) {
+		legacy := &LocateRecordRequest{
+			ReleaseId: 12345,
+		}
+
+		data, err := protov2.Marshal(legacy)
+		if err != nil {
+			t.Fatalf("Failed to marshal legacy LocateRecordRequest: %v", err)
+		}
+
+		unmarshaled := &LocateRecordRequest{}
+		if err := protov2.Unmarshal(data, unmarshaled); err != nil {
+			t.Fatalf("Failed to unmarshal legacy LocateRecordRequest: %v", err)
+		}
+
+		if unmarshaled.GetReleaseId() != 12345 {
+			t.Errorf("Expected ReleaseId 12345, got %d", unmarshaled.GetReleaseId())
+		}
+		if unmarshaled.GetInstanceId() != 0 {
+			t.Errorf("Expected default InstanceId 0, got %d", unmarshaled.GetInstanceId())
+		}
+
+		emptyData, err := protov2.Marshal(&LocateRecordRequest{})
+		if err != nil {
+			t.Fatalf("Failed to marshal empty LocateRecordRequest: %v", err)
+		}
+		emptyUnmarshaled := &LocateRecordRequest{}
+		if err := protov2.Unmarshal(emptyData, emptyUnmarshaled); err != nil {
+			t.Fatalf("Failed to unmarshal empty LocateRecordRequest: %v", err)
+		}
+		if emptyUnmarshaled.GetReleaseId() != 0 || emptyUnmarshaled.GetInstanceId() != 0 {
+			t.Errorf("Expected empty LocateRecordRequest ReleaseId/InstanceId to be 0, got %d/%d", emptyUnmarshaled.GetReleaseId(), emptyUnmarshaled.GetInstanceId())
+		}
+	})
+
+	t.Run("schema field numbers and kinds", func(t *testing.T) {
+		locFields := (&Location{}).ProtoReflect().Descriptor().Fields()
+		if f := locFields.ByNumber(7); f == nil || f.Name() != "slot_index" || f.Kind() != protoreflect.Int32Kind {
+			t.Errorf("Expected Location field 7 to be int32 slot_index, got %v", f)
+		}
+		if f := locFields.ByNumber(8); f == nil || f.Name() != "slot_total" || f.Kind() != protoreflect.Int32Kind {
+			t.Errorf("Expected Location field 8 to be int32 slot_total, got %v", f)
+		}
+
+		reqFields := (&LocateRecordRequest{}).ProtoReflect().Descriptor().Fields()
+		if f := reqFields.ByNumber(2); f == nil || f.Name() != "instance_id" || f.Kind() != protoreflect.Int64Kind {
+			t.Errorf("Expected LocateRecordRequest field 2 to be int64 instance_id, got %v", f)
+		}
+	})
+}
+

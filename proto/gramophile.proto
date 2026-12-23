@@ -52,6 +52,10 @@ message Location {
     repeated Context before = 2;
     repeated Context after = 3;
     string record = 6;
+    // 1-based position of this record within its (shelf/space, slot) compartment.
+    int32 slot_index = 7;
+    // Total number of placements in this (shelf/space, slot) compartment.
+    int32 slot_total = 8;
 }
 
 message Context {
@@ -928,6 +932,9 @@ message GetWaitlistStatusResponse {
 
 message LocateRecordRequest {
     int64 release_id = 1;
+    // Optional: when > 0, locate only this specific physical copy (instance ID).
+    // When 0, locate all placed copies matching release_id.
+    int64 instance_id = 2;
 }
 
 message LocateRecordResponse {
