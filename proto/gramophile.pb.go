@@ -944,13 +944,17 @@ func (x *PrintMove) GetGroupedIids() []int64 {
 }
 
 type Location struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	LocationName  string                 `protobuf:"bytes,1,opt,name=location_name,json=locationName,proto3" json:"location_name,omitempty"`
-	Slot          int32                  `protobuf:"varint,4,opt,name=slot,proto3" json:"slot,omitempty"`
-	Shelf         string                 `protobuf:"bytes,5,opt,name=shelf,proto3" json:"shelf,omitempty"`
-	Before        []*Context             `protobuf:"bytes,2,rep,name=before,proto3" json:"before,omitempty"`
-	After         []*Context             `protobuf:"bytes,3,rep,name=after,proto3" json:"after,omitempty"`
-	Record        string                 `protobuf:"bytes,6,opt,name=record,proto3" json:"record,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	LocationName string                 `protobuf:"bytes,1,opt,name=location_name,json=locationName,proto3" json:"location_name,omitempty"`
+	Slot         int32                  `protobuf:"varint,4,opt,name=slot,proto3" json:"slot,omitempty"`
+	Shelf        string                 `protobuf:"bytes,5,opt,name=shelf,proto3" json:"shelf,omitempty"`
+	Before       []*Context             `protobuf:"bytes,2,rep,name=before,proto3" json:"before,omitempty"`
+	After        []*Context             `protobuf:"bytes,3,rep,name=after,proto3" json:"after,omitempty"`
+	Record       string                 `protobuf:"bytes,6,opt,name=record,proto3" json:"record,omitempty"`
+	// 1-based position of this record within its (shelf/space, slot) compartment.
+	SlotIndex int32 `protobuf:"varint,7,opt,name=slot_index,json=slotIndex,proto3" json:"slot_index,omitempty"`
+	// Total number of placements in this (shelf/space, slot) compartment.
+	SlotTotal     int32 `protobuf:"varint,8,opt,name=slot_total,json=slotTotal,proto3" json:"slot_total,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1025,6 +1029,20 @@ func (x *Location) GetRecord() string {
 		return x.Record
 	}
 	return ""
+}
+
+func (x *Location) GetSlotIndex() int32 {
+	if x != nil {
+		return x.SlotIndex
+	}
+	return 0
+}
+
+func (x *Location) GetSlotTotal() int32 {
+	if x != nil {
+		return x.SlotTotal
+	}
+	return 0
 }
 
 type Context struct {
@@ -8593,8 +8611,11 @@ func (x *GetWaitlistStatusResponse) GetUsers() []*WaitlistUser {
 }
 
 type LocateRecordRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ReleaseId     int64                  `protobuf:"varint,1,opt,name=release_id,json=releaseId,proto3" json:"release_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ReleaseId int64                  `protobuf:"varint,1,opt,name=release_id,json=releaseId,proto3" json:"release_id,omitempty"`
+	// Optional: when > 0, locate only this specific physical copy (instance ID).
+	// When 0, locate all placed copies matching release_id.
+	InstanceId    int64 `protobuf:"varint,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8632,6 +8653,13 @@ func (*LocateRecordRequest) Descriptor() ([]byte, []int) {
 func (x *LocateRecordRequest) GetReleaseId() int64 {
 	if x != nil {
 		return x.ReleaseId
+	}
+	return 0
+}
+
+func (x *LocateRecordRequest) GetInstanceId() int64 {
+	if x != nil {
+		return x.InstanceId
 	}
 	return 0
 }
@@ -8972,14 +9000,18 @@ const file_gramophile_proto_rawDesc = "" +
 	"\x04type\x18\t \x01(\x0e2\x19.gramophile.PrintMoveTypeR\x04type\x12\x14\n" +
 	"\x05label\x18\n" +
 	" \x01(\tR\x05label\x12!\n" +
-	"\fgrouped_iids\x18\v \x03(\x03R\vgroupedIids\"\xc9\x01\n" +
+	"\fgrouped_iids\x18\v \x03(\x03R\vgroupedIids\"\x87\x02\n" +
 	"\bLocation\x12#\n" +
 	"\rlocation_name\x18\x01 \x01(\tR\flocationName\x12\x12\n" +
 	"\x04slot\x18\x04 \x01(\x05R\x04slot\x12\x14\n" +
 	"\x05shelf\x18\x05 \x01(\tR\x05shelf\x12+\n" +
 	"\x06before\x18\x02 \x03(\v2\x13.gramophile.ContextR\x06before\x12)\n" +
 	"\x05after\x18\x03 \x03(\v2\x13.gramophile.ContextR\x05after\x12\x16\n" +
-	"\x06record\x18\x06 \x01(\tR\x06record\"I\n" +
+	"\x06record\x18\x06 \x01(\tR\x06record\x12\x1d\n" +
+	"\n" +
+	"slot_index\x18\a \x01(\x05R\tslotIndex\x12\x1d\n" +
+	"\n" +
+	"slot_total\x18\b \x01(\x05R\tslotTotal\"I\n" +
 	"\aContext\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\x05R\x05index\x12\x10\n" +
 	"\x03iid\x18\x02 \x01(\x03R\x03iid\x12\x16\n" +
@@ -9576,10 +9608,12 @@ const file_gramophile_proto_rawDesc = "" +
 	"\ffully_synced\x18\x06 \x01(\bR\vfullySynced\"\x1a\n" +
 	"\x18GetWaitlistStatusRequest\"K\n" +
 	"\x19GetWaitlistStatusResponse\x12.\n" +
-	"\x05users\x18\x01 \x03(\v2\x18.gramophile.WaitlistUserR\x05users\"4\n" +
+	"\x05users\x18\x01 \x03(\v2\x18.gramophile.WaitlistUserR\x05users\"U\n" +
 	"\x13LocateRecordRequest\x12\x1d\n" +
 	"\n" +
-	"release_id\x18\x01 \x01(\x03R\treleaseId\"J\n" +
+	"release_id\x18\x01 \x01(\x03R\treleaseId\x12\x1f\n" +
+	"\vinstance_id\x18\x02 \x01(\x03R\n" +
+	"instanceId\"J\n" +
 	"\x14LocateRecordResponse\x122\n" +
 	"\tlocations\x18\x01 \x03(\v2\x14.gramophile.LocationR\tlocations\"\xa9\x02\n" +
 	"\x0eCachedInstance\x12\x1f\n" +
