@@ -25,6 +25,16 @@ func calculatePercentage(beforeCount, afterCount int) float64 {
 	return float64(targetIndex) / float64(total) * 100.0
 }
 
+func calculateLocationPercentage(loc *pb.Location) float64 {
+	if loc == nil {
+		return 0
+	}
+	if loc.GetSlotTotal() > 0 {
+		return float64(loc.GetSlotIndex()) / float64(loc.GetSlotTotal()) * 100.0
+	}
+	return calculatePercentage(len(loc.GetBefore()), len(loc.GetAfter()))
+}
+
 func resolveTargetRecord(ctx context.Context, client pb.GramophileEServiceClient, location *pb.Location, releaseId int64, cacheManager *RecordCacheManager) (string, error) {
 	if cacheManager != nil && releaseId > 0 {
 		if cacheManager.HasRelease(releaseId) {
@@ -100,7 +110,7 @@ func formatLocationOutput(location *pb.Location, args ...interface{}) string {
 	}
 
 	targetRecord, _ := resolveTargetRecord(context.Background(), nil, location, releaseId, cacheManager)
-	percentage := calculatePercentage(len(location.GetBefore()), len(location.GetAfter()))
+	percentage := calculateLocationPercentage(location)
 	out := fmt.Sprintf("%v is in %v, Slot %v (%.0f %%):\n\n", targetRecord, location.GetLocationName(), location.GetSlot(), percentage)
 
 	for i := len(location.GetBefore()) - 1; i >= 0; i-- {
@@ -127,7 +137,7 @@ func renderLocation(ctx context.Context, client pb.GramophileEServiceClient, loc
 		renderer = NewTerminalRenderer(nil)
 	}
 
-	percentage := calculatePercentage(len(location.GetBefore()), len(location.GetAfter()))
+	percentage := calculateLocationPercentage(location)
 
 	var targetRecord string
 	var err error
