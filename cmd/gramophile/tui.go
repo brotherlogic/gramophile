@@ -1276,6 +1276,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.locateViewport.SetContent(content)
 			return m, nil
 		case tea.KeyMsg:
+			if m.inlineErrMsg != "" {
+				if msg.String() == "ctrl+c" {
+					return m, tea.Quit
+				}
+				m.inlineErrMsg = ""
+				m.state = StateMainApp
+				return m, nil
+			}
 			switch msg.String() {
 			case "x", "q", "esc":
 				m.state = StateMainApp
@@ -1339,10 +1347,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					rec := m.filteredLocateRecords[m.locateSearchCursor]
 					releaseID := rec.GetRelease().GetId()
 					m.activeLocateID = releaseID
+					m.inlineErrMsg = ""
 					m.state = StateLocateView
 					m.locateViewport.SetContent("Loading location...")
 					m.locateViewport.GotoTop()
-					return m, m.fetchLocateCmd(releaseID)
+					return m, m.fetchLocateCmd(releaseID, rec.GetRelease().GetInstanceId())
 				}
 				if len(m.filteredReleases) == 0 {
 					return m, nil
@@ -1356,10 +1365,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				choice := m.filteredReleases[m.locateSearchCursor]
 				if len(choice.records) == 1 {
 					m.activeLocateID = choice.releaseID
+					m.inlineErrMsg = ""
 					m.state = StateLocateView
 					m.locateViewport.SetContent("Loading location...")
 					m.locateViewport.GotoTop()
-					return m, m.fetchLocateCmd(choice.releaseID)
+					return m, m.fetchLocateCmd(choice.releaseID, choice.records[0].GetRelease().GetInstanceId())
 				}
 				m.activeReleaseChoice = choice
 				m.versionSelectCursor = 0
@@ -1414,12 +1424,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.versionSelectCursor = 0
 				}
 				choice := m.activeReleaseChoice
-				_ = choice.records[m.versionSelectCursor]
+				selectedRec := choice.records[m.versionSelectCursor]
 				m.activeLocateID = choice.releaseID
+				m.inlineErrMsg = ""
 				m.state = StateLocateView
 				m.locateViewport.SetContent("Loading location...")
 				m.locateViewport.GotoTop()
-				return m, m.fetchLocateCmd(choice.releaseID)
+				return m, m.fetchLocateCmd(choice.releaseID, selectedRec.GetRelease().GetInstanceId())
 			}
 		}
 	}
@@ -2067,7 +2078,7 @@ func parseLocateCommand(cmdStr string) (int64, bool, error) {
 	return releaseID, false, nil
 }
 
-func (m Model) fetchLocateCmd(releaseID int64) tea.Cmd {
+func (m Model) fetchLocateCmd(releaseID, instanceID int64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := m.buildContext(10 * time.Second)
 		defer cancel()
@@ -2075,7 +2086,8 @@ func (m Model) fetchLocateCmd(releaseID int64) tea.Cmd {
 			return locateFetchedMsg{releaseID: releaseID, err: fmt.Errorf("no locate client initialized")}
 		}
 		resp, err := m.locateClient.LocateRecord(ctx, &pb.LocateRecordRequest{
-			ReleaseId: releaseID,
+			ReleaseId:  releaseID,
+			InstanceId: instanceID,
 		})
 		if err != nil {
 			return locateFetchedMsg{releaseID: releaseID, err: err}
@@ -2143,7 +2155,7 @@ func (m Model) handleCommandInput(cmdStr string) (tea.Model, tea.Cmd) {
 		m.state = StateLocateView
 		m.locateResponse = nil
 		m.locateViewport = viewport.New(80, 20)
-		return m, m.fetchLocateCmd(releaseID)
+		return m, m.fetchLocateCmd(releaseID, 0)
 	}
 
 	if len(fields) > 0 && (fields[0] == "configure" || fields[0] == "config") {
@@ -2203,15 +2215,27 @@ func formatLocateOutput(res *pb.LocateRecordResponse) string {
 	}
 
 	var sb strings.Builder
-	for i, location := range res.GetLocations() {
+	written := 0
+	for _, location := range res.GetLocations() {
 		if location == nil {
 			continue
 		}
-		if i > 0 {
+		if written > 0 {
 			sb.WriteString("\n")
 		}
-		percentage := calculatePercentage(len(location.GetBefore()), len(location.GetAfter()))
-		sb.WriteString(fmt.Sprintf("%v is in %v, Slot %v (%.0f%%):\n\n", location.GetRecord(), location.GetLocationName(), location.GetSlot(), percentage))
+		written++
+		var percentage float64
+		if location.GetSlotTotal() > 0 {
+			percentage = float64(location.GetSlotIndex()) / float64(location.GetSlotTotal()) * 100.0
+		} else {
+			percentage = calculatePercentage(len(location.GetBefore()), len(location.GetAfter()))
+		}
+		shelf := strings.TrimSpace(location.GetShelf())
+		if shelf != "" {
+			sb.WriteString(fmt.Sprintf("%v is in %v / %v, Slot %v (%.0f%%):\n\n", location.GetRecord(), location.GetLocationName(), shelf, location.GetSlot(), percentage))
+		} else {
+			sb.WriteString(fmt.Sprintf("%v is in %v, Slot %v (%.0f%%):\n\n", location.GetRecord(), location.GetLocationName(), location.GetSlot(), percentage))
+		}
 
 		for j := len(location.GetBefore()) - 1; j >= 0; j-- {
 			b := location.GetBefore()[j]
