@@ -160,15 +160,36 @@ type Model struct {
 	user            *pb.StoredUser
 	userLoading     bool
 	userErr         error
-	form            *huh.Form
-	orgName         string
-	spaceName       string
-	spaceUnits      string
-	spaceWidth      string
-	selectedFolders []string
-	sortStrategy    string
-	configTarget    string
-	editingOrgName  string
+	form                    *huh.Form
+	configTarget            string
+	editingOrgName          string
+	orgEditorMode           orgEditorMode
+	draftOrg                *pb.Organisation
+	pendingConfig           *pb.GramophileConfig
+	orgEditorSaving         bool
+	orgEditorCursor         int
+	orgEditorListOffset     int
+	orgEditorEditIndex      int
+	orgEditorWidth          int
+	orgEditorHeight         int
+	orgGeneralName          string
+	orgGeneralUse           string
+	orgGeneralAutoTranslate bool
+	orgSpaceName            string
+	orgSpaceUnits           string
+	orgSpaceWidth           string
+	orgSpaceLayout          string
+	orgSpaceInitialLayout   pb.Layout
+	orgFolderID             string
+	orgFolderSort           string
+	orgRulesDensity         string
+	orgRulesMissingWidth    string
+	orgRulesGroupingType    string
+	orgRulesSpillType       string
+	orgRulesSpillLookAhead  string
+	orgWeightArtistID       string
+	orgWeightValue          string
+	orgDeleteInput          textinput.Model
 
 	commandInput    string
 	textInput       textinput.Model
@@ -742,9 +763,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.state == StateConfigSelect && m.form == nil && m.user != nil {
 			m.orgErr = ""
 			m.initConfigSelectForm()
-		} else if m.state == StateOrgConfig && m.form == nil && m.user != nil {
+		} else if m.state == StateOrgConfig && m.draftOrg == nil && m.user != nil {
 			m.orgErr = ""
-			m.initOrgConfigForm()
+			m.initOrgEditor()
 		}
 		return m, nil
 	case cacheLoadedMsg:
@@ -1039,160 +1060,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.textInput, cmd = m.textInput.Update(msg)
 		return m, cmd
 	case StateOrgConfig:
-		if msg, ok := msg.(setConfigMsg); ok {
-			if msg.err != nil {
-				m.orgErr = fmt.Sprintf("gRPC communication failure: %v", gramclient.DescribeError(m.host, msg.err))
-				return m, nil
-			}
-			m.state = StateMainApp
-			m.form = nil
-			m.orgErr = ""
-			m.editingOrgName = ""
-			return m, nil
-		}
-
-		if keyMsg, ok := msg.(tea.KeyMsg); ok && m.form == nil && keyMsg.Type == tea.KeyEsc {
-			m.state = StateMainApp
-			m.orgErr = ""
-			m.editingOrgName = ""
-			return m, nil
-		}
-
-		if m.form != nil {
-			form, cmd := m.form.Update(msg)
-			if f, ok := form.(*huh.Form); ok {
-				m.form = f
-			}
-
-			if m.form.State == huh.StateCompleted {
-				if m.user == nil {
-					m.orgErr = "Error: User profile not loaded; cannot save configuration"
-					m.form.State = huh.StateNormal
-					return m, nil
-				}
-				if strings.TrimSpace(m.orgName) == "" {
-					m.orgErr = "Error: Organization name cannot be empty"
-					m.form.State = huh.StateNormal
-					return m, nil
-				}
-				if len(m.selectedFolders) == 0 {
-					m.orgErr = "Error: At least one folder placement must be selected"
-					m.form.State = huh.StateNormal
-					return m, nil
-				}
-
-				m.orgErr = ""
-				unitsVal64, _ := strconv.ParseInt(m.spaceUnits, 10, 32)
-				unitsVal := int32(unitsVal64)
-				widthVal, _ := strconv.ParseFloat(m.spaceWidth, 64)
-
-				var sortVal pb.Sort
-				switch m.sortStrategy {
-				case "ARTIST_YEAR":
-					sortVal = pb.Sort_ARTIST_YEAR
-				case "LABEL_CATNO":
-					sortVal = pb.Sort_LABEL_CATNO
-				case "RELEASE_YEAR":
-					sortVal = pb.Sort_RELEASE_YEAR
-				case "EARLIEST_RELEASE_YEAR":
-					sortVal = pb.Sort_EARLIEST_RELEASE_YEAR
-				case "ADDITION_DATE":
-					sortVal = pb.Sort_ADDITION_DATE
-				}
-
-				var foldersets []*pb.FolderSet
-				for _, folderIdStr := range m.selectedFolders {
-					folderId64, _ := strconv.ParseInt(folderIdStr, 10, 32)
-					folderId := int32(folderId64)
-					var folderName string
-					if m.user != nil {
-						for _, f := range m.user.GetFolders() {
-							if f.GetId() == folderId {
-								folderName = f.GetName()
-								break
-							}
-						}
-					}
-					foldersets = append(foldersets, &pb.FolderSet{
-						Name:   folderName,
-						Folder: folderId,
-						Sort:   sortVal,
-					})
-				}
-
-				newOrg := &pb.Organisation{
-					Name:       m.orgName,
-					Foldersets: foldersets,
-					Spaces: []*pb.Space{
-						{
-							Name:  m.spaceName,
-							Units: unitsVal,
-							Width: float32(widthVal),
-						},
-					},
-				}
-
-				var currentConfig *pb.GramophileConfig
-				if m.user != nil && m.user.GetConfig() != nil {
-					currentConfig = m.user.GetConfig()
-				} else {
-					currentConfig = &pb.GramophileConfig{}
-					if m.user != nil {
-						m.user.Config = currentConfig
-					}
-				}
-
-				if currentConfig.OrganisationConfig == nil {
-					currentConfig.OrganisationConfig = &pb.OrganisationConfig{}
-				}
-
-				updated := false
-				if m.editingOrgName != "" {
-					for i, existingOrg := range currentConfig.OrganisationConfig.Organisations {
-						if existingOrg != nil && existingOrg.GetName() == m.editingOrgName {
-							currentConfig.OrganisationConfig.Organisations[i] = newOrg
-							updated = true
-							break
-						}
-					}
-				}
-				if !updated {
-					for i, existingOrg := range currentConfig.OrganisationConfig.Organisations {
-						if existingOrg != nil && existingOrg.GetName() == newOrg.GetName() {
-							currentConfig.OrganisationConfig.Organisations[i] = newOrg
-							updated = true
-							break
-						}
-					}
-				}
-				if !updated {
-					currentConfig.OrganisationConfig.Organisations = append(
-						currentConfig.OrganisationConfig.Organisations,
-						newOrg,
-					)
-				}
-
-				m.orgName = ""
-				m.spaceName = ""
-				m.spaceUnits = ""
-				m.spaceWidth = ""
-				m.selectedFolders = nil
-				m.sortStrategy = ""
-				m.editingOrgName = ""
-
-				return m, m.pollSetConfig(currentConfig)
-			}
-
-			if m.form.State == huh.StateAborted {
-				m.state = StateMainApp
-				m.form = nil
-				m.orgErr = ""
-				m.editingOrgName = ""
-				return m, nil
-			}
-
-			return m, cmd
-		}
+		return m.updateOrgConfig(msg)
 	case StateConfigSelect:
 		switch msg := msg.(type) {
 		case tea.KeyMsg:
@@ -1565,22 +1433,7 @@ func (m Model) View() string {
 			body += "\n\n" + errStyle.Render(m.orgErr)
 		}
 	case StateOrgConfig:
-		if m.form != nil {
-			body = m.form.View()
-		} else {
-			body = "Loading wizard..."
-		}
-		if m.orgErr != "" {
-			errStyle := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FF0000")).
-				Bold(true)
-			body += "\n\n" + errStyle.Render(m.orgErr)
-		} else if m.err != nil {
-			errStyle := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FF0000")).
-				Bold(true)
-			body += "\n\n" + errStyle.Render(fmt.Sprintf("Error: %v", gramclient.DescribeError(m.host, m.err)))
-		}
+		body = m.viewOrgConfig()
 	case StateOrgView:
 		if m.inlineErrMsg != "" {
 			body = fmt.Sprintf("Error: %s\n\nPress any key to return...", m.inlineErrMsg)
@@ -1803,8 +1656,11 @@ func (m Model) enterOrgConfig(editingOrgName string) (tea.Model, tea.Cmd) {
 	m.state = StateOrgConfig
 	m.orgErr = ""
 	m.inlineErrMsg = ""
+	m.draftOrg = nil
+	m.pendingConfig = nil
+	m.orgEditorSaving = false
+	m.form = nil
 	if m.user == nil {
-		m.form = nil
 		if !m.userLoading {
 			m.userLoading = true
 			m.userErr = nil
@@ -1812,7 +1668,7 @@ func (m Model) enterOrgConfig(editingOrgName string) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	m.initOrgConfigForm()
+	m.initOrgEditor()
 	return m, nil
 }
 
@@ -1834,100 +1690,6 @@ func (m *Model) initConfigSelectForm() {
 				Title("Configuration Target").
 				Options(options...).
 				Value(&m.configTarget),
-		),
-	)
-	m.form.Init()
-}
-
-func (m *Model) initOrgConfigForm() {
-	m.orgName = ""
-	m.spaceName = ""
-	m.spaceUnits = ""
-	m.spaceWidth = ""
-	m.selectedFolders = nil
-	m.sortStrategy = ""
-
-	if m.editingOrgName != "" {
-		if existing := m.findExistingOrg(m.editingOrgName); existing != nil {
-			m.orgName = existing.GetName()
-			if len(existing.GetSpaces()) > 0 && existing.GetSpaces()[0] != nil {
-				sp := existing.GetSpaces()[0]
-				m.spaceName = sp.GetName()
-				if sp.GetUnits() > 0 {
-					m.spaceUnits = strconv.Itoa(int(sp.GetUnits()))
-				}
-				if sp.GetWidth() > 0 {
-					m.spaceWidth = strconv.FormatFloat(float64(sp.GetWidth()), 'f', -1, 32)
-				}
-			}
-			if len(existing.GetFoldersets()) > 0 {
-				var selected []string
-				for _, fs := range existing.GetFoldersets() {
-					if fs != nil {
-						selected = append(selected, fmt.Sprintf("%d", fs.GetFolder()))
-					}
-				}
-				m.selectedFolders = selected
-				if existing.GetFoldersets()[0] != nil {
-					m.sortStrategy = existing.GetFoldersets()[0].GetSort().String()
-				}
-			}
-		} else {
-			m.orgName = m.editingOrgName
-		}
-	}
-
-	var folderOptions []huh.Option[string]
-	if m.user != nil {
-		for _, f := range m.user.GetFolders() {
-			folderOptions = append(folderOptions, huh.NewOption(f.GetName(), fmt.Sprintf("%d", f.GetId())))
-		}
-	}
-
-	sortOptions := []huh.Option[string]{
-		huh.NewOption("Artist, Year", "ARTIST_YEAR"),
-		huh.NewOption("Label, Catalog Number", "LABEL_CATNO"),
-		huh.NewOption("Release Year", "RELEASE_YEAR"),
-		huh.NewOption("Earliest Release Year", "EARLIEST_RELEASE_YEAR"),
-		huh.NewOption("Addition Date", "ADDITION_DATE"),
-	}
-
-	m.form = huh.NewForm(
-		huh.NewGroup(
-			huh.NewInput().
-				Title("Organization Name").
-				Value(&m.orgName),
-			huh.NewInput().
-				Title("Space/Shelf Name").
-				Value(&m.spaceName),
-			huh.NewInput().
-				Title("Number of Units").
-				Value(&m.spaceUnits).
-				Validate(func(str string) error {
-					val, err := strconv.ParseInt(str, 10, 32)
-					if err != nil || val <= 0 {
-						return fmt.Errorf("must be a positive integer")
-					}
-					return nil
-				}),
-			huh.NewInput().
-				Title("Unit Width").
-				Value(&m.spaceWidth).
-				Validate(func(str string) error {
-					val, err := strconv.ParseFloat(str, 64)
-					if err != nil || val <= 0 {
-						return fmt.Errorf("must be a positive number")
-					}
-					return nil
-				}),
-			huh.NewMultiSelect[string]().
-				Title("Map Folders").
-				Options(folderOptions...).
-				Value(&m.selectedFolders),
-			huh.NewSelect[string]().
-				Title("Sorting Strategy").
-				Options(sortOptions...).
-				Value(&m.sortStrategy),
 		),
 	)
 	m.form.Init()
@@ -2272,7 +2034,7 @@ func (m Model) handleCommandInput(cmdStr string) (tea.Model, tea.Cmd) {
 			m.inlineErrMsg = "User profile is still loading. Please try again or specify an organization: org [name]"
 			return m, nil
 		} else {
-			m.inlineErrMsg = "No organization specified. Usage: org [name]"
+			m.inlineErrMsg = "No organisations configured. Run 'configure' to create one."
 			return m, nil
 		}
 	}

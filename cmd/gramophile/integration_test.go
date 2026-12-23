@@ -369,19 +369,36 @@ func TestIntegration_OrganisationCreateViewAndUpdateJourney(t *testing.T) {
 		t.Fatalf("Expected nil cmd on entering StateOrgConfig, got %v", cmd)
 	}
 
-	// Fill out the form fields for creating "Main Shelf Org"
-	m.orgName = "Main Shelf Org"
-	m.spaceName = "Kallax Top"
-	m.spaceUnits = "2"
-	m.spaceWidth = "15"
-	m.selectedFolders = []string{"10"}
-	m.sortStrategy = "RELEASE_YEAR"
+	// Fill out the new hub-and-sub-screen editor for creating "Main Shelf Org"
+	m, _ = selectHubItem(m, "General")
+	m.orgGeneralName = "Main Shelf Org"
 	m.form.State = huh.StateCompleted
-
-	next, setConfigCmd := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m = next.(Model)
+
+	m, _ = selectHubItem(m, "Spaces")
+	m, _ = pressRunes(m, "a")
+	m.orgSpaceName = "Kallax Top"
+	m.orgSpaceUnits = "2"
+	m.orgSpaceWidth = "15"
+	m.orgSpaceLayout = "TIGHT"
+	m.form.State = huh.StateCompleted
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	m, _ = pressEsc(m)
+
+	m, _ = selectHubItem(m, "Folders")
+	m, _ = pressRunes(m, "a")
+	m.orgFolderID = "10"
+	m.orgFolderSort = "RELEASE_YEAR"
+	m.form.State = huh.StateCompleted
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	m, _ = pressEsc(m)
+
+	m, setConfigCmd := selectHubItem(m, "Save Organisation")
 	if setConfigCmd == nil {
-		t.Fatalf("Expected pollSetConfig command when form completes")
+		t.Fatalf("Expected pollSetConfig command when saving org (orgErr=%q)", m.orgErr)
 	}
 
 	// Execute SetConfig RPC against the in-process server
@@ -470,22 +487,34 @@ func TestIntegration_OrganisationCreateViewAndUpdateJourney(t *testing.T) {
 	if m.editingOrgName != "Main Shelf Org" {
 		t.Errorf("Expected editingOrgName='Main Shelf Org', got %q", m.editingOrgName)
 	}
-	// Verify form pre-population from existing org
-	if m.orgName != "Main Shelf Org" || m.spaceName != "Kallax Top" || m.spaceUnits != "2" || m.spaceWidth != "15" {
-		t.Errorf("Expected pre-populated form values, got name=%q space=%q units=%q width=%q",
-			m.orgName, m.spaceName, m.spaceUnits, m.spaceWidth)
+	// Verify draftOrg pre-population from existing org
+	if m.draftOrg == nil || m.draftOrg.GetName() != "Main Shelf Org" || len(m.draftOrg.GetSpaces()) != 1 || m.draftOrg.GetSpaces()[0].GetName() != "Kallax Top" || m.draftOrg.GetSpaces()[0].GetUnits() != 2 || m.draftOrg.GetSpaces()[0].GetWidth() != 15 {
+		t.Errorf("Expected pre-populated draftOrg values, got %+v", m.draftOrg)
 	}
 
-	// Modify properties (update units to 4, width to 25, include both folders 10 and 20)
-	m.spaceUnits = "4"
-	m.spaceWidth = "25"
-	m.selectedFolders = []string{"10", "20"}
+	// Modify properties (update units to 4, width to 25, add folder 20)
+	m, _ = selectHubItem(m, "Spaces")
+	m.orgEditorCursor = 0
+	m, _ = pressEnter(m)
+	m.orgSpaceUnits = "4"
+	m.orgSpaceWidth = "25"
 	m.form.State = huh.StateCompleted
-
-	next, updateConfigCmd := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m = next.(Model)
+	m, _ = pressEsc(m)
+
+	m, _ = selectHubItem(m, "Folders")
+	m, _ = pressRunes(m, "a")
+	m.orgFolderID = "20"
+	m.orgFolderSort = "RELEASE_YEAR"
+	m.form.State = huh.StateCompleted
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	m, _ = pressEsc(m)
+
+	m, updateConfigCmd := selectHubItem(m, "Save Organisation")
 	if updateConfigCmd == nil {
-		t.Fatalf("Expected pollSetConfig command on updating existing org")
+		t.Fatalf("Expected pollSetConfig command on updating existing org (orgErr=%q)", m.orgErr)
 	}
 	updateRes := updateConfigCmd()
 	next, _ = m.Update(updateRes)
@@ -775,23 +804,39 @@ func TestIntegration_ReturningUserStartup_ConfigureAndDefaultOrg(t *testing.T) {
 	if m.state != StateOrgConfig {
 		t.Fatalf("Expected StateOrgConfig on 'configure org', got %v", m.state)
 	}
+	m, _ = selectHubItem(m, "Folders")
+	m, _ = pressRunes(m, "a")
 	orgConfigView := m.View()
 	if !strings.Contains(orgConfigView, "12 Inches") || !strings.Contains(orgConfigView, "7 Inches") {
-		t.Errorf("Expected Discogs folders in StateOrgConfig view, got:\n%s", orgConfigView)
+		t.Errorf("Expected Discogs folders in Folder edit view, got:\n%s", orgConfigView)
 	}
-
-	m.orgName = "Singles Box"
-	m.spaceName = "Crate"
-	m.spaceUnits = "2"
-	m.spaceWidth = "7.5"
-	m.selectedFolders = []string{"20"}
-	m.sortStrategy = "LABEL_CATNO"
+	m.orgFolderID = "20"
+	m.orgFolderSort = "LABEL_CATNO"
 	m.form.State = huh.StateCompleted
-
-	next, setConfigCmd := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m = next.(Model)
+	m, _ = pressEsc(m)
+
+	m, _ = selectHubItem(m, "General")
+	m.orgGeneralName = "Singles Box"
+	m.form.State = huh.StateCompleted
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+
+	m, _ = selectHubItem(m, "Spaces")
+	m, _ = pressRunes(m, "a")
+	m.orgSpaceName = "Crate"
+	m.orgSpaceUnits = "2"
+	m.orgSpaceWidth = "7.5"
+	m.orgSpaceLayout = "TIGHT"
+	m.form.State = huh.StateCompleted
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	m, _ = pressEsc(m)
+
+	m, setConfigCmd := selectHubItem(m, "Save Organisation")
 	if setConfigCmd == nil {
-		t.Fatalf("Expected pollSetConfig command")
+		t.Fatalf("Expected pollSetConfig command (orgErr=%q)", m.orgErr)
 	}
 	next, _ = m.Update(setConfigCmd())
 	m = next.(Model)

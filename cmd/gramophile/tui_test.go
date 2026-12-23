@@ -426,35 +426,29 @@ func TestOrgErrorInlineReporting(t *testing.T) {
 	}
 
 	m := InitialModel(client, client, client)
-	m.state = StateOrgConfig
 	m.user = &pb.StoredUser{
 		Folders: []*pbd.Folder{{Name: "Inbox", Id: 123}},
 		Config:  &pb.GramophileConfig{},
 	}
-	m.initOrgConfigForm()
-	m.orgName = "Valid Org"
-	m.spaceName = "Main Shelf"
-	m.spaceUnits = "2"
-	m.spaceWidth = "12.5"
-	m.selectedFolders = []string{"123"}
-	m.sortStrategy = "RELEASE_YEAR"
-	m.form.State = huh.StateCompleted
+	m, _ = openOrgEditor(m, "")
+	m.draftOrg.Name = "Valid Org"
+	m.draftOrg.Spaces = []*pb.Space{{Name: "Main Shelf", Units: 2, Width: 12.5}}
+	m.draftOrg.Foldersets = []*pb.FolderSet{{Name: "Inbox", Folder: 123, Sort: pb.Sort_RELEASE_YEAR}}
 
-	newModel, cmd := m.Update(tea.WindowSizeMsg{})
-	updatedModel := newModel.(Model)
+	m, cmd := selectHubItem(m, "Save Organisation")
 	if cmd == nil {
-		t.Fatalf("Expected cmd to call SetConfig")
+		t.Fatalf("Expected cmd to call SetConfig (orgErr=%q)", m.orgErr)
 	}
 
 	msg := cmd()
-	newModel, _ = updatedModel.Update(msg)
-	updatedModel = newModel.(Model)
+	newModel, _ := m.Update(msg)
+	updatedModel := newModel.(Model)
 
 	if updatedModel.state != StateOrgConfig {
 		t.Errorf("Expected state to remain StateOrgConfig on gRPC error, got %v", updatedModel.state)
 	}
-	if updatedModel.form == nil {
-		t.Errorf("Expected form to not be nil on gRPC error")
+	if updatedModel.draftOrg == nil {
+		t.Errorf("Expected draftOrg to remain intact on gRPC error")
 	}
 	view := updatedModel.View()
 	if !strings.Contains(view, "gRPC communication failure") {
@@ -463,54 +457,42 @@ func TestOrgErrorInlineReporting(t *testing.T) {
 
 	// Test case 2: Empty organization name validation
 	m2 := InitialModel(client, client, client)
-	m2.state = StateOrgConfig
 	m2.user = &pb.StoredUser{
 		Folders: []*pbd.Folder{{Name: "Inbox", Id: 123}},
 		Config:  &pb.GramophileConfig{},
 	}
-	m2.initOrgConfigForm()
-	m2.orgName = ""
-	m2.spaceName = "Main Shelf"
-	m2.spaceUnits = "2"
-	m2.spaceWidth = "12.5"
-	m2.selectedFolders = []string{"123"}
-	m2.sortStrategy = "RELEASE_YEAR"
-	m2.form.State = huh.StateCompleted
+	m2, _ = openOrgEditor(m2, "")
+	m2.draftOrg.Name = ""
+	m2.draftOrg.Spaces = []*pb.Space{{Name: "Main Shelf", Units: 2, Width: 12.5}}
+	m2.draftOrg.Foldersets = []*pb.FolderSet{{Name: "Inbox", Folder: 123, Sort: pb.Sort_RELEASE_YEAR}}
 
-	newModel2, _ := m2.Update(tea.WindowSizeMsg{})
-	updatedModel2 := newModel2.(Model)
-	if updatedModel2.state != StateOrgConfig {
-		t.Errorf("Expected state to remain StateOrgConfig on invalid org name, got %v", updatedModel2.state)
+	m2, _ = selectHubItem(m2, "Save Organisation")
+	if m2.state != StateOrgConfig {
+		t.Errorf("Expected state to remain StateOrgConfig on invalid org name, got %v", m2.state)
 	}
-	view2 := updatedModel2.View()
-	if !strings.Contains(view2, "Organization name cannot be empty") && !strings.Contains(view2, "invalid organization name") && !strings.Contains(view2, "cannot be empty") {
+	view2 := m2.View()
+	if !strings.Contains(view2, "cannot be empty") {
 		t.Errorf("Expected view to contain inline error message for empty org name, got:\n%s", view2)
 	}
 
-	// Test case 3: Empty placement list (selectedFolders) validation
+	// Test case 3: Empty folder list validation
 	m3 := InitialModel(client, client, client)
-	m3.state = StateOrgConfig
 	m3.user = &pb.StoredUser{
 		Folders: []*pbd.Folder{{Name: "Inbox", Id: 123}},
 		Config:  &pb.GramophileConfig{},
 	}
-	m3.initOrgConfigForm()
-	m3.orgName = "Valid Org"
-	m3.spaceName = "Main Shelf"
-	m3.spaceUnits = "2"
-	m3.spaceWidth = "12.5"
-	m3.selectedFolders = nil
-	m3.sortStrategy = "RELEASE_YEAR"
-	m3.form.State = huh.StateCompleted
+	m3, _ = openOrgEditor(m3, "")
+	m3.draftOrg.Name = "Valid Org"
+	m3.draftOrg.Spaces = []*pb.Space{{Name: "Main Shelf", Units: 2, Width: 12.5}}
+	m3.draftOrg.Foldersets = nil
 
-	newModel3, _ := m3.Update(tea.WindowSizeMsg{})
-	updatedModel3 := newModel3.(Model)
-	if updatedModel3.state != StateOrgConfig {
-		t.Errorf("Expected state to remain StateOrgConfig on empty placement list, got %v", updatedModel3.state)
+	m3, _ = selectHubItem(m3, "Save Organisation")
+	if m3.state != StateOrgConfig {
+		t.Errorf("Expected state to remain StateOrgConfig on empty folder list, got %v", m3.state)
 	}
-	view3 := updatedModel3.View()
-	if !strings.Contains(view3, "placement") && !strings.Contains(view3, "folder") {
-		t.Errorf("Expected view to contain inline error message for empty placement list, got:\n%s", view3)
+	view3 := m3.View()
+	if !strings.Contains(strings.ToLower(view3), "folder") {
+		t.Errorf("Expected view to contain inline error message for empty folder list, got:\n%s", view3)
 	}
 }
 
@@ -1694,7 +1676,7 @@ func TestStateMainApp_ExecuteOrg(t *testing.T) {
 	if m4.state != StateMainApp {
 		t.Errorf("Expected state to remain StateMainApp when no org configured, got %v", m4.state)
 	}
-	if m4.inlineErrMsg != "No organization specified. Usage: org [name]" {
+	if m4.inlineErrMsg != "No organisations configured. Run 'configure' to create one." {
 		t.Errorf("Expected inline error message for missing org, got %q", m4.inlineErrMsg)
 	}
 	if cmd4 != nil {
@@ -1738,8 +1720,8 @@ func TestStateMainApp_ExecuteConfigure_TransitionsToConfigSelect(t *testing.T) {
 	if m.state != StateOrgConfig {
 		t.Fatalf("Expected state to transition to StateOrgConfig after selecting 'org', got %v", m.state)
 	}
-	if m.form == nil {
-		t.Errorf("Expected org config form to be initialized")
+	if m.draftOrg == nil {
+		t.Errorf("Expected org editor draftOrg to be initialized")
 	}
 }
 
@@ -1786,8 +1768,8 @@ func TestStateMainApp_ExecuteConfigureOrg_DirectTransition(t *testing.T) {
 	if m.state != StateOrgConfig {
 		t.Errorf("Expected state to transition directly to StateOrgConfig on 'configure org', got %v", m.state)
 	}
-	if m.form == nil {
-		t.Errorf("Expected org config form to be initialized")
+	if m.draftOrg == nil {
+		t.Errorf("Expected org editor draftOrg to be initialized")
 	}
 
 	// Test "config org" command
