@@ -51,6 +51,80 @@ func TestCalculatePercentage(t *testing.T) {
 	}
 }
 
+func TestCalculateLocationPercentage(t *testing.T) {
+	tests := []struct {
+		name string
+		loc  *pb.Location
+		want float64
+	}{
+		{
+			name: "nil location",
+			loc:  nil,
+			want: 0.0,
+		},
+		{
+			name: "1 of 1",
+			loc:  &pb.Location{SlotIndex: 1, SlotTotal: 1},
+			want: 100.0,
+		},
+		{
+			name: "1 of 10",
+			loc:  &pb.Location{SlotIndex: 1, SlotTotal: 10},
+			want: 10.0,
+		},
+		{
+			name: "5 of 10",
+			loc:  &pb.Location{SlotIndex: 5, SlotTotal: 10},
+			want: 50.0,
+		},
+		{
+			name: "10 of 10",
+			loc:  &pb.Location{SlotIndex: 10, SlotTotal: 10},
+			want: 100.0,
+		},
+		{
+			name: "slot position overrides context window",
+			loc: &pb.Location{
+				SlotIndex: 3,
+				SlotTotal: 20,
+				Before:    []*pb.Context{{Record: "b1"}, {Record: "b2"}},
+				After:     []*pb.Context{{Record: "a1"}, {Record: "a2"}},
+			},
+			want: 15.0,
+		},
+		{
+			name: "fallback 1 before 1 after",
+			loc: &pb.Location{
+				Before: []*pb.Context{{Record: "b1"}},
+				After:  []*pb.Context{{Record: "a1"}},
+			},
+			want: 66.66666666666666,
+		},
+		{
+			name: "fallback 0 before 0 after",
+			loc:  &pb.Location{},
+			want: 100.0,
+		},
+		{
+			name: "fallback 2 before 2 after",
+			loc: &pb.Location{
+				Before: []*pb.Context{{Record: "b1"}, {Record: "b2"}},
+				After:  []*pb.Context{{Record: "a1"}, {Record: "a2"}},
+			},
+			want: 60.0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := calculateLocationPercentage(tt.loc)
+			if got != tt.want {
+				t.Errorf("calculateLocationPercentage() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestFormatLocationOutput(t *testing.T) {
 	loc := &pb.Location{
 		LocationName: "Vinyl Rack",
@@ -527,5 +601,39 @@ func TestRenderLocation_WarmedByTUIFullSync(t *testing.T) {
 	expected := "The Beatles - Abbey Road is in Shared Shelf, Slot 2 (67 %):\n\nPink Floyd - Dark Side of the Moon\nThe Beatles - Abbey Road\nQueen - A Night at the Opera\n\n"
 	if out != expected {
 		t.Errorf("renderLocation output mismatch.\nGot:\n%q\nWant:\n%q", out, expected)
+	}
+}
+
+func TestFormatAndRenderLocation_UsesSlotIndexAndTotal(t *testing.T) {
+	loc := &pb.Location{
+		LocationName: "Main Rack",
+		Shelf:        "Shelf A",
+		Slot:         4,
+		SlotIndex:    3,
+		SlotTotal:    20,
+		Record:       "Target Artist - Target Album",
+		Before: []*pb.Context{
+			{Record: "Before 1"},
+			{Record: "Before 2"},
+		},
+		After: []*pb.Context{
+			{Record: "After 1"},
+			{Record: "After 2"},
+		},
+	}
+
+	gotFormat := formatLocationOutput(loc)
+	if !strings.Contains(gotFormat, "(15 %)") {
+		t.Errorf("formatLocationOutput expected '(15 %%)', got:\n%q", gotFormat)
+	}
+
+	var buf bytes.Buffer
+	renderer := NewTerminalRenderer(&buf, WithTTY(false))
+	gotRender, err := renderLocation(context.Background(), nil, loc, 0, nil, renderer)
+	if err != nil {
+		t.Fatalf("renderLocation failed: %v", err)
+	}
+	if !strings.Contains(gotRender, "(15 %)") {
+		t.Errorf("renderLocation expected '(15 %%)', got:\n%q", gotRender)
 	}
 }
