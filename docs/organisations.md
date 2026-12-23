@@ -1,6 +1,6 @@
 # Organisations Guide
 
-Gramophile helps you plan and organize the physical layout of your vinyl record collection. This guide details how you can configure spaces, group and sort records, and generate instructions for rearranging your physical collection.
+Gramophile helps you plan and organize the physical layout of your vinyl record collection. This guide details how you can configure spaces, map virtual folders, and group and sort records.
 
 ## Settings Overview
 
@@ -42,10 +42,3 @@ Gramophile calculates how many records fit on your shelves using different rules
   - **Strict Limit**: Do not allow overflow; if a record doesn't fit, flag the placement as blocked.
   - **Allow Overflow**: Allow records to overflow onto the next shelf, even if it slightly affects the alphabetical order, to maximize storage space.
   - **Look Ahead**: Set how far ahead the overflow logic should check to plan record placements.
-
-## Generating Reorganization Instructions
-
-1. **Take a Snapshot**: Gramophile evaluates your records and current rules to generate a digital layout of where your records should go.
-2. **Compare Layouts**: When you update your rules or add new records, Gramophile compares your current layout with the new layout.
-3. **Move Instructions**: Gramophile produces a step-by-step list of instructions showing exactly which records to move and where to place them to achieve your target organization.
-

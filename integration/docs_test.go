@@ -124,3 +124,58 @@ func TestDocsFilesArePopulated(t *testing.T) {
 		}
 	}
 }
+
+func TestOrganisationsDocV1Scope(t *testing.T) {
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Failed to get working directory: %v", err)
+	}
+
+	root := dir
+	for {
+		if _, err := os.Stat(filepath.Join(root, "go.mod")); err == nil {
+			break
+		}
+		parent := filepath.Dir(root)
+		if parent == root {
+			t.Fatalf("Failed to locate workspace root starting from %s", dir)
+		}
+		root = parent
+	}
+
+	docPath := filepath.Join(root, "docs", "organisations.md")
+	data, err := os.ReadFile(docPath)
+	if err != nil {
+		t.Fatalf("Failed to read %s: %v", docPath, err)
+	}
+
+	content := string(data)
+	lowerContent := strings.ToLower(content)
+
+	forbiddenPhrases := []string{
+		"generating reorganization instructions",
+		"rearranging your physical collection",
+		"take a snapshot",
+		"compare layouts",
+		"move instructions",
+		"layout diff",
+	}
+	for _, phrase := range forbiddenPhrases {
+		if strings.Contains(lowerContent, phrase) {
+			t.Errorf("docs/organisations.md contains out-of-scope v1.1 phrase %q", phrase)
+		}
+	}
+
+	requiredSections := []string{
+		"## Settings Overview",
+		"## Spaces (Physical Shelves & Boxes)",
+		"## Virtual Folders",
+		"## Record Thickness & Capacity",
+		"## Grouping and Overflow Rules",
+	}
+	for _, section := range requiredSections {
+		if !strings.Contains(content, section) {
+			t.Errorf("docs/organisations.md is missing required v1.0 section %q", section)
+		}
+	}
+}
