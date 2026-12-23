@@ -93,12 +93,14 @@ type setConfigMsg struct {
 
 type orgFetchedMsg struct {
 	snapshot *pb.OrganisationSnapshot
+	gen      uint64
 	err      error
 }
 
 type recordFetchedMsg struct {
 	iid    int64
 	record *pb.Record
+	gen    uint64
 	err    error
 }
 
@@ -140,6 +142,8 @@ type releaseEntry struct {
 
 // initialLogoDuration is the time to show the logo before auto-transitioning
 const initialLogoDuration = 2 * time.Second
+
+const maxOrgRecordFetchConcurrency = 5
 
 type Model struct {
 	state           appState
@@ -200,10 +204,14 @@ type Model struct {
 	activeSlot      int32
 	activeHash      string
 	activeDebug     bool
-	orgSnapshot     *pb.OrganisationSnapshot
-	orgPlacements   []*pb.Placement
-	resolvedRecords map[int64]*pb.Record
-	totalWidth      int32
+	orgSnapshot        *pb.OrganisationSnapshot
+	orgPlacements      []*pb.Placement
+	resolvedRecords    map[int64]*pb.Record
+	orgViewGen         uint64
+	pendingOrgIIDs     []int64
+	inFlightOrgFetches int
+	orgCacheDirty      bool
+	totalWidth         int32
 	inlineErrMsg    string
 	showHelp        bool
 
@@ -1105,37 +1113,110 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case StateOrgView:
 		switch msg := msg.(type) {
 		case orgFetchedMsg:
+			if msg.gen != m.orgViewGen {
+				return m, nil
+			}
 			if msg.err != nil {
 				m.inlineErrMsg = gramclient.DescribeError(m.host, msg.err).Error()
 				return m, nil
 			}
 			m.orgSnapshot = msg.snapshot
 			if msg.snapshot != nil {
-				m.orgPlacements = msg.snapshot.GetPlacements()
+				m.orgPlacements = filterOrgPlacementsBySlot(msg.snapshot.GetPlacements(), m.activeSlot)
+			} else {
+				m.orgPlacements = nil
 			}
 			m.resolvedRecords = make(map[int64]*pb.Record)
-			m.renderOrgViewport()
-			var cmds []tea.Cmd
-			for _, p := range m.orgPlacements {
-				if p.GetIid() > 0 {
-					cmds = append(cmds, m.fetchRecordCmd(p.GetIid()))
+			m.pendingOrgIIDs = nil
+			m.inFlightOrgFetches = 0
+			m.orgCacheDirty = false
+
+			collByIID := make(map[int64]*pb.Record)
+			for _, rec := range m.collectionIndex {
+				if rec == nil || rec.GetRelease() == nil {
+					continue
+				}
+				iid := rec.GetRelease().GetInstanceId()
+				if iid > 0 && (getRecordArtist(rec) != "" || getRecordTitle(rec) != "") {
+					collByIID[iid] = rec
 				}
 			}
-			if len(cmds) > 0 {
-				cmds = append(cmds, m.orgSpinner.Tick)
+
+			seenMiss := make(map[int64]bool)
+			for _, p := range m.orgPlacements {
+				iid := p.GetIid()
+				if iid <= 0 {
+					continue
+				}
+				if _, already := m.resolvedRecords[iid]; already {
+					continue
+				}
+				if m.cacheManager != nil {
+					if cr, ok := m.cacheManager.GetByInstanceID(iid); ok && cr != nil && (cr.GetArtist() != "" || cr.GetTitle() != "") {
+						m.resolvedRecords[iid] = cachedToRecord(cr)
+						continue
+					}
+				}
+				if rec, ok := collByIID[iid]; ok {
+					m.resolvedRecords[iid] = rec
+					continue
+				}
+				if !seenMiss[iid] {
+					seenMiss[iid] = true
+					m.pendingOrgIIDs = append(m.pendingOrgIIDs, iid)
+				}
 			}
+
+			m.renderOrgViewport()
+			if len(m.pendingOrgIIDs) == 0 {
+				return m, nil
+			}
+
+			toLaunch := len(m.pendingOrgIIDs)
+			if toLaunch > maxOrgRecordFetchConcurrency {
+				toLaunch = maxOrgRecordFetchConcurrency
+			}
+			var cmds []tea.Cmd
+			for i := 0; i < toLaunch; i++ {
+				iid := m.pendingOrgIIDs[0]
+				m.pendingOrgIIDs = m.pendingOrgIIDs[1:]
+				m.inFlightOrgFetches++
+				cmds = append(cmds, m.fetchRecordCmd(iid, m.orgViewGen))
+			}
+			cmds = append(cmds, m.orgSpinner.Tick)
 			return m, tea.Batch(cmds...)
 		case recordFetchedMsg:
+			if msg.gen != m.orgViewGen {
+				return m, nil
+			}
+			if m.inFlightOrgFetches > 0 {
+				m.inFlightOrgFetches--
+			}
 			if m.resolvedRecords == nil {
 				m.resolvedRecords = make(map[int64]*pb.Record)
 			}
 			if msg.err == nil && msg.record != nil {
 				m.resolvedRecords[msg.iid] = msg.record
+				if m.cacheManager != nil {
+					m.cacheManager.UpsertRecord(msg.record)
+					m.orgCacheDirty = true
+				}
 			} else {
 				m.resolvedRecords[msg.iid] = &pb.Record{}
 			}
+			var nextCmd tea.Cmd
+			if len(m.pendingOrgIIDs) > 0 {
+				nextIID := m.pendingOrgIIDs[0]
+				m.pendingOrgIIDs = m.pendingOrgIIDs[1:]
+				m.inFlightOrgFetches++
+				nextCmd = m.fetchRecordCmd(nextIID, m.orgViewGen)
+			}
+			if m.inFlightOrgFetches == 0 && len(m.pendingOrgIIDs) == 0 && m.orgCacheDirty && m.cacheManager != nil {
+				_ = m.cacheManager.SaveToDisk()
+				m.orgCacheDirty = false
+			}
 			m.renderOrgViewport()
-			return m, nil
+			return m, nextCmd
 		case spinner.TickMsg:
 			var cmd tea.Cmd
 			m.orgSpinner, cmd = m.orgSpinner.Update(msg)
@@ -1145,8 +1226,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, cmd
 		case tea.KeyMsg:
+			if m.inlineErrMsg != "" {
+				if msg.String() == "ctrl+c" {
+					return m, tea.Quit
+				}
+				m.inlineErrMsg = ""
+				m.orgViewGen++
+				m.pendingOrgIIDs = nil
+				m.inFlightOrgFetches = 0
+				m.orgCacheDirty = false
+				m.state = StateMainApp
+				return m, nil
+			}
 			switch msg.String() {
 			case "x", "q", "esc":
+				m.orgViewGen++
+				m.pendingOrgIIDs = nil
+				m.inFlightOrgFetches = 0
+				m.orgCacheDirty = false
 				m.state = StateMainApp
 				return m, nil
 			case "up", "k":
@@ -1757,29 +1854,30 @@ func parseOrgCommand(input string) (string, int32, string, bool, error) {
 	return orgName, int32(slot), hash, debug, nil
 }
 
-func (m Model) fetchOrgCmd(orgName, hash string) tea.Cmd {
+func (m Model) fetchOrgCmd(orgName, hash string, gen uint64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := m.buildContext(10 * time.Second)
 		defer cancel()
 		if m.orgClient == nil {
-			return orgFetchedMsg{err: fmt.Errorf("no org client initialized")}
+			return orgFetchedMsg{gen: gen, err: fmt.Errorf("no org client initialized")}
 		}
 		resp, err := m.orgClient.GetOrg(ctx, &pb.GetOrgRequest{
 			OrgName: orgName,
+			Hash:    hash,
 		})
 		if err != nil {
-			return orgFetchedMsg{err: err}
+			return orgFetchedMsg{gen: gen, err: err}
 		}
-		return orgFetchedMsg{snapshot: resp.GetSnapshot()}
+		return orgFetchedMsg{snapshot: resp.GetSnapshot(), gen: gen}
 	}
 }
 
-func (m Model) fetchRecordCmd(iid int64) tea.Cmd {
+func (m Model) fetchRecordCmd(iid int64, gen uint64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := m.buildContext(10 * time.Second)
 		defer cancel()
 		if m.orgClient == nil {
-			return recordFetchedMsg{iid: iid, err: fmt.Errorf("no org client initialized")}
+			return recordFetchedMsg{iid: iid, gen: gen, err: fmt.Errorf("no org client initialized")}
 		}
 		resp, err := m.orgClient.GetRecord(ctx, &pb.GetRecordRequest{
 			IncludeHistory: false,
@@ -1790,12 +1888,12 @@ func (m Model) fetchRecordCmd(iid int64) tea.Cmd {
 			},
 		})
 		if err != nil {
-			return recordFetchedMsg{iid: iid, err: err}
+			return recordFetchedMsg{iid: iid, gen: gen, err: err}
 		}
 		if len(resp.GetRecords()) > 0 {
-			return recordFetchedMsg{iid: iid, record: resp.GetRecords()[0].GetRecord()}
+			return recordFetchedMsg{iid: iid, record: resp.GetRecords()[0].GetRecord(), gen: gen}
 		}
-		return recordFetchedMsg{iid: iid, err: fmt.Errorf("record not found")}
+		return recordFetchedMsg{iid: iid, gen: gen, err: fmt.Errorf("record not found")}
 	}
 }
 
@@ -1820,6 +1918,32 @@ func (m Model) hasUnresolvedOrgRecords() bool {
 	return false
 }
 
+func filterOrgPlacementsBySlot(placements []*pb.Placement, slot int32) []*pb.Placement {
+	if slot <= 0 {
+		return placements
+	}
+	var filtered []*pb.Placement
+	currSlot := int32(0)
+	currShelf := ""
+	currUnit := int32(0)
+	started := false
+	for _, p := range placements {
+		if p == nil {
+			continue
+		}
+		if !started || p.GetSpace() != currShelf || p.GetUnit() != currUnit {
+			currShelf = p.GetSpace()
+			currUnit = p.GetUnit()
+			currSlot++
+			started = true
+		}
+		if currSlot == slot {
+			filtered = append(filtered, p)
+		}
+	}
+	return filtered
+}
+
 func (m *Model) renderOrgViewport() {
 	var sb strings.Builder
 
@@ -1830,7 +1954,11 @@ func (m *Model) renderOrgViewport() {
 	m.totalWidth = int32(sumWidth)
 
 	if len(m.orgPlacements) == 0 {
-		sb.WriteString("No placements found in snapshot.\n")
+		if m.activeSlot > 0 && m.orgSnapshot != nil && len(m.orgSnapshot.GetPlacements()) > 0 {
+			sb.WriteString(fmt.Sprintf("No records found in slot %d.\n", m.activeSlot))
+		} else {
+			sb.WriteString("No placements found in snapshot.\n")
+		}
 	} else {
 		for i, p := range m.orgPlacements {
 			iid := p.GetIid()
@@ -1865,8 +1993,13 @@ func (m *Model) renderOrgViewport() {
 			if idx == 0 {
 				idx = int32(i + 1)
 			}
-			sb.WriteString(fmt.Sprintf("[%d] %s [ %s / %d]\n",
-				idx, titleStr, p.GetSpace(), p.GetUnit()))
+			line := fmt.Sprintf("[%d] %s [ %s / %d]",
+				idx, titleStr, p.GetSpace(), p.GetUnit())
+			if m.activeDebug {
+				line += fmt.Sprintf(" {orig:%d | %s | space:%s | width:%.2f}",
+					p.GetOriginalIndex(), p.GetObservations(), p.GetSpace(), p.GetWidth())
+			}
+			sb.WriteString(line + "\n")
 		}
 	}
 
@@ -2039,6 +2172,10 @@ func (m Model) handleCommandInput(cmdStr string) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	m.orgViewGen++
+	m.pendingOrgIIDs = nil
+	m.inFlightOrgFetches = 0
+	m.orgCacheDirty = false
 	m.commandInput = cmdStr
 	m.activeOrgName = orgName
 	m.activeSlot = slot
@@ -2051,7 +2188,7 @@ func (m Model) handleCommandInput(cmdStr string) (tea.Model, tea.Cmd) {
 	m.resolvedRecords = nil
 	m.orgViewport = viewport.New(80, 20)
 	m.orgSpinner = newOrgSpinner()
-	return m, m.fetchOrgCmd(orgName, hash)
+	return m, m.fetchOrgCmd(orgName, hash, m.orgViewGen)
 }
 
 func calculatePercentage(beforeCount, afterCount int) float64 {
