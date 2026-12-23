@@ -1130,9 +1130,15 @@ func TestUpdate_CollectionFetchedMsg(t *testing.T) {
 }
 
 func TestFetchLocateCmd(t *testing.T) {
-	mock := &mockClient{}
+	var gotReq *pb.LocateRecordRequest
+	mock := &mockClient{
+		locateRecordFunc: func(req *pb.LocateRecordRequest) (*pb.LocateRecordResponse, error) {
+			gotReq = req
+			return &pb.LocateRecordResponse{}, nil
+		},
+	}
 	m := InitialModel(mock, mock, mock)
-	cmd := m.fetchLocateCmd(12345)
+	cmd := m.fetchLocateCmd(12345, 67890)
 	if cmd == nil {
 		t.Fatalf("Expected fetchLocateCmd to return a tea.Cmd")
 	}
@@ -1144,6 +1150,16 @@ func TestFetchLocateCmd(t *testing.T) {
 	}
 	if fetchedMsg.releaseID != 12345 {
 		t.Errorf("Expected releaseID 12345, got %d", fetchedMsg.releaseID)
+	}
+	if gotReq == nil || gotReq.GetReleaseId() != 12345 || gotReq.GetInstanceId() != 67890 {
+		t.Errorf("Expected LocateRecordRequest{ReleaseId: 12345, InstanceId: 67890}, got %+v", gotReq)
+	}
+
+	// Zero instance ID queries all copies matching release_id.
+	cmdZero := m.fetchLocateCmd(12345, 0)
+	_ = cmdZero()
+	if gotReq == nil || gotReq.GetReleaseId() != 12345 || gotReq.GetInstanceId() != 0 {
+		t.Errorf("Expected LocateRecordRequest{ReleaseId: 12345, InstanceId: 0}, got %+v", gotReq)
 	}
 }
 
@@ -5035,6 +5051,363 @@ func TestStateOrgView_AnyKeyErrorDismissal(t *testing.T) {
 		m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
 		m.state = StateOrgView
 		m.inlineErrMsg = "org lookup failed"
+
+		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+		if cmd == nil {
+			t.Fatalf("Expected quit cmd on ctrl+c")
+		}
+		if _, isQuit := cmd().(tea.QuitMsg); !isQuit {
+			t.Errorf("Expected tea.QuitMsg on ctrl+c, got %T", cmd())
+		}
+	})
+}
+
+func TestLocateVersionSelect_SendsSelectedInstanceID(t *testing.T) {
+	var capturedReqs []*pb.LocateRecordRequest
+	mock := &mockClient{
+		locateRecordFunc: func(req *pb.LocateRecordRequest) (*pb.LocateRecordResponse, error) {
+			capturedReqs = append(capturedReqs, req)
+			return &pb.LocateRecordResponse{}, nil
+		},
+	}
+
+	multiRelease := &releaseEntry{
+		releaseID: 500,
+		artist:    "Miles Davis",
+		title:     "Kind of Blue",
+		records: []*pb.Record{
+			{Release: &pbd.Release{Id: 500, InstanceId: 1001, Title: "Kind of Blue"}},
+			{Release: &pbd.Release{Id: 500, InstanceId: 1002, Title: "Kind of Blue"}},
+		},
+	}
+
+	t.Run("select_second_copy", func(t *testing.T) {
+		capturedReqs = nil
+		m := InitialModel(mock, mock, mock)
+		m.state = StateLocateVersionSelect
+		m.activeReleaseChoice = multiRelease
+		m.versionSelectCursor = 0
+
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+		m = next.(Model)
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = next.(Model)
+
+		if m.state != StateLocateView {
+			t.Fatalf("Expected transition to StateLocateView, got %v", m.state)
+		}
+		if cmd == nil {
+			t.Fatalf("Expected non-nil fetchLocateCmd")
+		}
+		_ = cmd()
+		if len(capturedReqs) != 1 {
+			t.Fatalf("Expected 1 LocateRecord call, got %d", len(capturedReqs))
+		}
+		if capturedReqs[0].GetReleaseId() != 500 {
+			t.Errorf("Expected ReleaseId 500, got %d", capturedReqs[0].GetReleaseId())
+		}
+		if capturedReqs[0].GetInstanceId() != 1002 {
+			t.Errorf("Expected InstanceId 1002, got %d", capturedReqs[0].GetInstanceId())
+		}
+	})
+
+	t.Run("select_first_copy", func(t *testing.T) {
+		capturedReqs = nil
+		m := InitialModel(mock, mock, mock)
+		m.state = StateLocateVersionSelect
+		m.activeReleaseChoice = multiRelease
+		m.versionSelectCursor = 0
+
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = next.(Model)
+
+		if m.state != StateLocateView {
+			t.Fatalf("Expected transition to StateLocateView, got %v", m.state)
+		}
+		if cmd == nil {
+			t.Fatalf("Expected non-nil fetchLocateCmd")
+		}
+		_ = cmd()
+		if len(capturedReqs) != 1 {
+			t.Fatalf("Expected 1 LocateRecord call, got %d", len(capturedReqs))
+		}
+		if capturedReqs[0].GetReleaseId() != 500 {
+			t.Errorf("Expected ReleaseId 500, got %d", capturedReqs[0].GetReleaseId())
+		}
+		if capturedReqs[0].GetInstanceId() != 1001 {
+			t.Errorf("Expected InstanceId 1001, got %d", capturedReqs[0].GetInstanceId())
+		}
+	})
+}
+
+func TestLocateSearch_AndDirectLocate_InstanceID(t *testing.T) {
+	var capturedReqs []*pb.LocateRecordRequest
+	mock := &mockClient{
+		locateRecordFunc: func(req *pb.LocateRecordRequest) (*pb.LocateRecordResponse, error) {
+			capturedReqs = append(capturedReqs, req)
+			return &pb.LocateRecordResponse{}, nil
+		},
+	}
+
+	t.Run("single_copy_filteredReleases", func(t *testing.T) {
+		capturedReqs = nil
+		m := InitialModel(mock, mock, mock)
+		m.state = StateLocateSearch
+		m.filteredReleases = []*releaseEntry{
+			{
+				releaseID: 601,
+				records: []*pb.Record{
+					{Release: &pbd.Release{Id: 601, InstanceId: 6001, Title: "Single Copy"}},
+				},
+			},
+		}
+		m.locateSearchCursor = 0
+
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = next.(Model)
+		if m.state != StateLocateView {
+			t.Fatalf("Expected StateLocateView, got %v", m.state)
+		}
+		if cmd == nil {
+			t.Fatalf("Expected non-nil cmd")
+		}
+		_ = cmd()
+		if len(capturedReqs) != 1 {
+			t.Fatalf("Expected 1 LocateRecord call, got %d", len(capturedReqs))
+		}
+		if capturedReqs[0].GetReleaseId() != 601 || capturedReqs[0].GetInstanceId() != 6001 {
+			t.Errorf("Expected (release=601, instance=6001), got (release=%d, instance=%d)",
+				capturedReqs[0].GetReleaseId(), capturedReqs[0].GetInstanceId())
+		}
+	})
+
+	t.Run("fallback_filteredLocateRecords", func(t *testing.T) {
+		capturedReqs = nil
+		m := InitialModel(mock, mock, mock)
+		m.state = StateLocateSearch
+		m.filteredReleases = nil
+		m.filteredLocateRecords = []*pb.Record{
+			{Release: &pbd.Release{Id: 602, InstanceId: 6002, Title: "Fallback Copy"}},
+		}
+		m.locateSearchCursor = 0
+
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = next.(Model)
+		if m.state != StateLocateView {
+			t.Fatalf("Expected StateLocateView, got %v", m.state)
+		}
+		if cmd == nil {
+			t.Fatalf("Expected non-nil cmd")
+		}
+		_ = cmd()
+		if len(capturedReqs) != 1 {
+			t.Fatalf("Expected 1 LocateRecord call, got %d", len(capturedReqs))
+		}
+		if capturedReqs[0].GetReleaseId() != 602 || capturedReqs[0].GetInstanceId() != 6002 {
+			t.Errorf("Expected (release=602, instance=6002), got (release=%d, instance=%d)",
+				capturedReqs[0].GetReleaseId(), capturedReqs[0].GetInstanceId())
+		}
+	})
+
+	t.Run("direct_locate_sends_zero_instance_id", func(t *testing.T) {
+		capturedReqs = nil
+		m := InitialModel(mock, mock, mock)
+		m.state = StateMainApp
+
+		next, cmd := m.handleCommandInput("locate 12345")
+		m = next.(Model)
+		if m.state != StateLocateView {
+			t.Fatalf("Expected StateLocateView, got %v", m.state)
+		}
+		if cmd == nil {
+			t.Fatalf("Expected non-nil cmd")
+		}
+		_ = cmd()
+		if len(capturedReqs) != 1 {
+			t.Fatalf("Expected 1 LocateRecord call, got %d", len(capturedReqs))
+		}
+		if capturedReqs[0].GetReleaseId() != 12345 || capturedReqs[0].GetInstanceId() != 0 {
+			t.Errorf("Expected (release=12345, instance=0), got (release=%d, instance=%d)",
+				capturedReqs[0].GetReleaseId(), capturedReqs[0].GetInstanceId())
+		}
+	})
+}
+
+func TestFormatLocateOutput_SpacePercentageAndEdgeCases(t *testing.T) {
+	t.Run("uses_slot_index_and_total_with_shelf", func(t *testing.T) {
+		resp := &pb.LocateRecordResponse{
+			Locations: []*pb.Location{
+				{
+					LocationName: "Main",
+					Shelf:        "Kallax Top",
+					Slot:         2,
+					SlotIndex:    2,
+					SlotTotal:    10,
+					Record:       "Target Album",
+					Before: []*pb.Context{
+						{Record: "Before 1"},
+						{Record: "Before 2"},
+					},
+					After: []*pb.Context{
+						{Record: "After 1"},
+						{Record: "After 2"},
+					},
+				},
+			},
+		}
+		out := formatLocateOutput(resp)
+		wantHeader := "Target Album is in Main / Kallax Top, Slot 2 (20%):\n\n"
+		if !strings.HasPrefix(out, wantHeader) {
+			t.Errorf("Expected output starting with %q, got:\n%q", wantHeader, out)
+		}
+	})
+
+	t.Run("legacy_fallback_when_slot_total_zero", func(t *testing.T) {
+		resp := &pb.LocateRecordResponse{
+			Locations: []*pb.Location{
+				{
+					LocationName: "Main",
+					Shelf:        "Kallax Top",
+					Slot:         3,
+					SlotIndex:    0,
+					SlotTotal:    0,
+					Record:       "Target Album",
+					Before: []*pb.Context{
+						{Record: "Before 1"},
+						{Record: "Before 2"},
+					},
+					After: []*pb.Context{
+						{Record: "After 1"},
+					},
+				},
+			},
+		}
+		out := formatLocateOutput(resp)
+		wantHeader := "Target Album is in Main / Kallax Top, Slot 3 (75%):\n\n"
+		if !strings.HasPrefix(out, wantHeader) {
+			t.Errorf("Expected output starting with %q, got:\n%q", wantHeader, out)
+		}
+	})
+
+	t.Run("empty_and_whitespace_shelf_omits_slash", func(t *testing.T) {
+		for _, shelf := range []string{"", "   "} {
+			resp := &pb.LocateRecordResponse{
+				Locations: []*pb.Location{
+					{
+						LocationName: "Main",
+						Shelf:        shelf,
+						Slot:         4,
+						SlotIndex:    1,
+						SlotTotal:    4,
+						Record:       "Target Album",
+					},
+				},
+			}
+			out := formatLocateOutput(resp)
+			wantHeader := "Target Album is in Main, Slot 4 (25%):\n\n"
+			if !strings.HasPrefix(out, wantHeader) {
+				t.Errorf("shelf=%q: expected output starting with %q, got:\n%q", shelf, wantHeader, out)
+			}
+			if strings.Contains(out, " / ") || strings.Contains(out, ", ,") {
+				t.Errorf("shelf=%q: unexpected dangling punctuation in %q", shelf, out)
+			}
+		}
+	})
+
+	t.Run("one_of_one_no_context", func(t *testing.T) {
+		resp := &pb.LocateRecordResponse{
+			Locations: []*pb.Location{
+				{
+					LocationName: "Studio",
+					Shelf:        "Shelf B",
+					Slot:         1,
+					SlotIndex:    1,
+					SlotTotal:    1,
+					Record:       "Solo LP",
+				},
+			},
+		}
+		out := formatLocateOutput(resp)
+		wantHeader := "Solo LP is in Studio / Shelf B, Slot 1 (100%):\n\n"
+		if !strings.HasPrefix(out, wantHeader) {
+			t.Errorf("Expected output starting with %q, got:\n%q", wantHeader, out)
+		}
+		if strings.Contains(out, "NaN") {
+			t.Errorf("Unexpected NaN in output: %q", out)
+		}
+	})
+
+	t.Run("multiple_locations_separated_by_blank_line", func(t *testing.T) {
+		resp := &pb.LocateRecordResponse{
+			Locations: []*pb.Location{
+				nil,
+				{
+					LocationName: "Org One",
+					Shelf:        "Space A",
+					Slot:         1,
+					SlotIndex:    1,
+					SlotTotal:    2,
+					Record:       "Copy One",
+					After:        []*pb.Context{{Record: "Next One"}},
+				},
+				{
+					LocationName: "Org Two",
+					Shelf:        "",
+					Slot:         3,
+					SlotIndex:    3,
+					SlotTotal:    4,
+					Record:       "Copy Two",
+					Before:       []*pb.Context{{Record: "Prev Two"}},
+				},
+			},
+		}
+		out := formatLocateOutput(resp)
+		wantFirst := "Copy One is in Org One / Space A, Slot 1 (50%):\n\n"
+		if !strings.HasPrefix(out, wantFirst) {
+			t.Errorf("Expected output starting with %q (no leading blank line for nil entry), got:\n%q", wantFirst, out)
+		}
+		wantSep := "Next One\n\nCopy Two is in Org Two, Slot 3 (75%):\n\n"
+		if !strings.Contains(out, wantSep) {
+			t.Errorf("Expected blank line separating locations (%q), got:\n%q", wantSep, out)
+		}
+	})
+}
+
+func TestStateLocateView_ErrorAnyKeyDismissal(t *testing.T) {
+	keys := []struct {
+		name string
+		msg  tea.KeyMsg
+	}{
+		{name: "enter", msg: tea.KeyMsg{Type: tea.KeyEnter}},
+		{name: "space", msg: tea.KeyMsg{Type: tea.KeySpace}},
+		{name: "a", msg: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}}},
+	}
+
+	for _, tc := range keys {
+		t.Run(tc.name, func(t *testing.T) {
+			m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+			m.state = StateLocateView
+			m.inlineErrMsg = "record not in any organization"
+
+			next, cmd := m.Update(tc.msg)
+			m = next.(Model)
+
+			if m.state != StateMainApp {
+				t.Errorf("Expected key %q to dismiss error and return to StateMainApp, got %v", tc.name, m.state)
+			}
+			if m.inlineErrMsg != "" {
+				t.Errorf("Expected inlineErrMsg to be cleared, got %q", m.inlineErrMsg)
+			}
+			if cmd != nil {
+				t.Errorf("Expected nil cmd on error dismissal, got non-nil cmd")
+			}
+		})
+	}
+
+	t.Run("ctrl+c_quits", func(t *testing.T) {
+		m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+		m.state = StateLocateView
+		m.inlineErrMsg = "record not in any organization"
 
 		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
 		if cmd == nil {

@@ -644,7 +644,7 @@ func TestIntegration_LocateRecordJourney(t *testing.T) {
 		t.Fatalf("Unexpected locate error: %s", m.inlineErrMsg)
 	}
 	view := m.View()
-	if !strings.Contains(view, "Joy Division - Closer is in Living Room Kallax, Slot 1") {
+	if !strings.Contains(view, "Joy Division - Closer is in Living Room Kallax / Cube A, Slot 1") {
 		t.Errorf("Expected location header in StateLocateView, got:\n%s", view)
 	}
 	if !strings.Contains(view, "Joy Division - Unknown Pleasures") {
@@ -702,7 +702,7 @@ func TestIntegration_LocateRecordJourney(t *testing.T) {
 	m = next.(Model)
 
 	searchLocateView := m.View()
-	if !strings.Contains(searchLocateView, "New Order - Movement is in Living Room Kallax, Slot 1") {
+	if !strings.Contains(searchLocateView, "New Order - Movement is in Living Room Kallax / Cube A, Slot 1") {
 		t.Errorf("Expected 'New Order - Movement' location in view, got:\n%s", searchLocateView)
 	}
 }
