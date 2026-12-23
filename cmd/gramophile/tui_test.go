@@ -660,6 +660,7 @@ func TestOrgFetchedAndRecordResolution(t *testing.T) {
 	}
 
 	m := InitialModel(mock, mock, mock)
+	m.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
 	m.state = StateMainApp
 
 	newModel, cmd := m.handleCommandInput("org --org TestOrg")
@@ -699,6 +700,7 @@ func TestOrgFetchedAndRecordResolution(t *testing.T) {
 
 	recMsg1 := recordFetchedMsg{
 		iid: 101,
+		gen: m.orgViewGen,
 		record: &pb.Record{
 			Release: &pbd.Release{
 				Id:      101,
@@ -731,6 +733,7 @@ func TestOrgFetchedAndRecordResolution(t *testing.T) {
 func TestOrgViewDisplaysSpinnerWhileLoadingRecords(t *testing.T) {
 	mock := &mockClient{}
 	m := InitialModel(mock, mock, mock)
+	m.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
 	m.state = StateOrgView
 	m.orgPlacements = []*pb.Placement{
 		{
@@ -4187,5 +4190,859 @@ func TestTUI_LegacyAndCorruptCacheRebuilding(t *testing.T) {
 			}
 		})
 	}
+}
+
+func makeOrgTestRecord(iid, releaseID int64, artist, title string) *pb.Record {
+	return &pb.Record{
+		Release: &pbd.Release{
+			Id:         releaseID,
+			InstanceId: iid,
+			Title:      title,
+			Artists:    []*pbd.Artist{{Name: artist}},
+		},
+	}
+}
+
+func TestStateOrgView_CacheFirstResolution(t *testing.T) {
+	t.Run("100PercentCacheHit", func(t *testing.T) {
+		getRecordCalls := 0
+		mock := &mockClient{
+			getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+				return &pb.GetOrgResponse{
+					Snapshot: &pb.OrganisationSnapshot{
+						Hash: "hash-all-cached",
+						Placements: []*pb.Placement{
+							{Iid: 101, Space: "ShelfA", Unit: 1, Index: 1},
+							{Iid: 102, Space: "ShelfA", Unit: 1, Index: 2},
+						},
+					},
+				}, nil
+			},
+			getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+				getRecordCalls++
+				return &pb.GetRecordResponse{}, nil
+			},
+		}
+
+		m := InitialModel(mock, mock, mock)
+		m.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
+		m.cacheManager.Populate([]*pb.Record{
+			makeOrgTestRecord(101, 1001, "Miles Davis", "Kind of Blue"),
+			makeOrgTestRecord(102, 1002, "John Coltrane", "A Love Supreme"),
+		}, time.Now())
+		m.state = StateMainApp
+
+		next, orgCmd := m.handleCommandInput("org TestOrg")
+		m = next.(Model)
+		if orgCmd == nil {
+			t.Fatalf("Expected fetchOrgCmd")
+		}
+		next, batchCmd := m.Update(orgCmd())
+		m = next.(Model)
+
+		if batchCmd != nil {
+			if bMsg, ok := batchCmd().(tea.BatchMsg); ok {
+				for _, c := range bMsg {
+					if c != nil {
+						_ = c()
+					}
+				}
+			}
+			t.Errorf("Expected nil cmd (no fetches and no spinner) on 100%% cache hit, got non-nil cmd")
+		}
+		if getRecordCalls != 0 {
+			t.Errorf("Expected 0 GetRecord RPCs on 100%% cache hit, got %d", getRecordCalls)
+		}
+		vp := m.orgViewport.View()
+		if !strings.Contains(vp, "Miles Davis - Kind of Blue") {
+			t.Errorf("Expected 'Miles Davis - Kind of Blue' in viewport, got:\n%s", vp)
+		}
+		if !strings.Contains(vp, "John Coltrane - A Love Supreme") {
+			t.Errorf("Expected 'John Coltrane - A Love Supreme' in viewport, got:\n%s", vp)
+		}
+	})
+
+	t.Run("CollectionIndexFallback", func(t *testing.T) {
+		getRecordCalls := 0
+		mock := &mockClient{
+			getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+				return &pb.GetOrgResponse{
+					Snapshot: &pb.OrganisationSnapshot{
+						Hash: "hash-coll-index",
+						Placements: []*pb.Placement{
+							{Iid: 201, Space: "ShelfA", Unit: 1, Index: 1},
+							{Iid: 202, Space: "ShelfA", Unit: 1, Index: 2},
+						},
+					},
+				}, nil
+			},
+			getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+				getRecordCalls++
+				return &pb.GetRecordResponse{}, nil
+			},
+		}
+
+		m := InitialModel(mock, mock, mock)
+		m.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
+		m.collectionIndex = []*pb.Record{
+			makeOrgTestRecord(201, 2001, "Bjork", "Homogenic"),
+			makeOrgTestRecord(202, 2002, "Portishead", "Dummy"),
+		}
+		m.state = StateMainApp
+
+		next, orgCmd := m.handleCommandInput("org TestOrg")
+		m = next.(Model)
+		next, batchCmd := m.Update(orgCmd())
+		m = next.(Model)
+
+		if batchCmd != nil {
+			t.Errorf("Expected nil cmd on 100%% collectionIndex hit, got non-nil cmd")
+		}
+		if getRecordCalls != 0 {
+			t.Errorf("Expected 0 GetRecord RPCs on collectionIndex hit, got %d", getRecordCalls)
+		}
+		vp := m.orgViewport.View()
+		if !strings.Contains(vp, "Bjork - Homogenic") || !strings.Contains(vp, "Portishead - Dummy") {
+			t.Errorf("Expected collectionIndex records in viewport, got:\n%s", vp)
+		}
+	})
+
+	t.Run("PartialHitAndDeduplication", func(t *testing.T) {
+		var requestedIIDs []int64
+		mock := &mockClient{
+			getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+				return &pb.GetOrgResponse{
+					Snapshot: &pb.OrganisationSnapshot{
+						Hash: "hash-partial",
+						Placements: []*pb.Placement{
+							{Iid: 301, Space: "ShelfA", Unit: 1, Index: 1}, // CacheManager hit
+							{Iid: 302, Space: "ShelfA", Unit: 1, Index: 2}, // collectionIndex hit
+							{Iid: 501, Space: "ShelfA", Unit: 1, Index: 3}, // miss
+							{Iid: 501, Space: "ShelfA", Unit: 1, Index: 4}, // duplicate miss
+							{Iid: 502, Space: "ShelfA", Unit: 1, Index: 5}, // miss
+						},
+					},
+				}, nil
+			},
+			getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+				iid := req.GetGetRecordWithId().GetInstanceId()
+				requestedIIDs = append(requestedIIDs, iid)
+				return &pb.GetRecordResponse{
+					Records: []*pb.RecordResponse{
+						{Record: makeOrgTestRecord(iid, iid+1000, fmt.Sprintf("Artist%d", iid), fmt.Sprintf("Title%d", iid))},
+					},
+				}, nil
+			},
+		}
+
+		m := InitialModel(mock, mock, mock)
+		m.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
+		m.cacheManager.Populate([]*pb.Record{
+			makeOrgTestRecord(301, 3001, "CachedArtist", "CachedTitle"),
+		}, time.Now())
+		m.collectionIndex = []*pb.Record{
+			makeOrgTestRecord(302, 3002, "IndexArtist", "IndexTitle"),
+		}
+		m.state = StateMainApp
+
+		next, orgCmd := m.handleCommandInput("org TestOrg")
+		m = next.(Model)
+		next, batchCmd := m.Update(orgCmd())
+		m = next.(Model)
+
+		if batchCmd == nil {
+			t.Fatalf("Expected batchCmd for uncached misses")
+		}
+		bMsg, ok := batchCmd().(tea.BatchMsg)
+		if !ok {
+			t.Fatalf("Expected tea.BatchMsg, got %T", batchCmd())
+		}
+		var recMsgs []recordFetchedMsg
+		for _, c := range bMsg {
+			if c == nil {
+				continue
+			}
+			if rm, ok := c().(recordFetchedMsg); ok {
+				recMsgs = append(recMsgs, rm)
+			}
+		}
+		for _, rm := range recMsgs {
+			next, followCmd := m.Update(rm)
+			m = next.(Model)
+			if followCmd != nil {
+				if nextRM, ok := followCmd().(recordFetchedMsg); ok {
+					recMsgs = append(recMsgs, nextRM)
+				}
+			}
+		}
+
+		if len(requestedIIDs) != 2 {
+			t.Fatalf("Expected exactly 2 deduplicated GetRecord RPCs (501, 502), got %d: %v", len(requestedIIDs), requestedIIDs)
+		}
+		seen := make(map[int64]bool)
+		for _, id := range requestedIIDs {
+			seen[id] = true
+		}
+		if !seen[501] || !seen[502] {
+			t.Errorf("Expected requested IIDs to be {501, 502}, got %v", requestedIIDs)
+		}
+		vp := m.orgViewport.View()
+		for _, want := range []string{"CachedArtist - CachedTitle", "IndexArtist - IndexTitle", "Artist501 - Title501", "Artist502 - Title502"} {
+			if !strings.Contains(vp, want) {
+				t.Errorf("Expected viewport to contain %q, got:\n%s", want, vp)
+			}
+		}
+	})
+}
+
+func TestStateOrgView_BoundedConcurrencyAndDrainPersist(t *testing.T) {
+	t.Run("BoundedConcurrencyFive_NilCache", func(t *testing.T) {
+		var placements []*pb.Placement
+		for i := 1; i <= 12; i++ {
+			placements = append(placements, &pb.Placement{
+				Iid:   int64(i),
+				Space: "ShelfA",
+				Unit:  1,
+				Index: int32(i),
+			})
+		}
+
+		getRecordCalls := 0
+		mock := &mockClient{
+			getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+				return &pb.GetOrgResponse{
+					Snapshot: &pb.OrganisationSnapshot{
+						Hash:       "hash-12",
+						Placements: placements,
+					},
+				}, nil
+			},
+			getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+				getRecordCalls++
+				iid := req.GetGetRecordWithId().GetInstanceId()
+				return &pb.GetRecordResponse{
+					Records: []*pb.RecordResponse{
+						{Record: makeOrgTestRecord(iid, iid+1000, fmt.Sprintf("Art%d", iid), fmt.Sprintf("Ttl%d", iid))},
+					},
+				}, nil
+			},
+		}
+
+		m := InitialModel(mock, mock, mock)
+		m.cacheManager = nil
+		m.state = StateMainApp
+
+		next, orgCmd := m.handleCommandInput("org TestOrg")
+		m = next.(Model)
+		next, batchCmd := m.Update(orgCmd())
+		m = next.(Model)
+
+		if batchCmd == nil {
+			t.Fatalf("Expected batchCmd for 12 uncached placements")
+		}
+		bMsg, ok := batchCmd().(tea.BatchMsg)
+		if !ok {
+			t.Fatalf("Expected tea.BatchMsg")
+		}
+		var queue []recordFetchedMsg
+		for _, c := range bMsg {
+			if c == nil {
+				continue
+			}
+			if rm, ok := c().(recordFetchedMsg); ok {
+				queue = append(queue, rm)
+			}
+		}
+
+		if len(queue) != 5 {
+			t.Fatalf("Expected wave 1 to dispatch exactly 5 GetRecord RPCs, got %d (total calls=%d)", len(queue), getRecordCalls)
+		}
+		if getRecordCalls != 5 {
+			t.Fatalf("Expected 5 GetRecord RPCs in wave 1, got %d", getRecordCalls)
+		}
+
+		inFlight := len(queue)
+		maxInFlight := inFlight
+		for len(queue) > 0 {
+			rm := queue[0]
+			queue = queue[1:]
+			inFlight--
+
+			next, followCmd := m.Update(rm)
+			m = next.(Model)
+			if followCmd != nil {
+				if nextRM, ok := followCmd().(recordFetchedMsg); ok {
+					queue = append(queue, nextRM)
+					inFlight++
+					if inFlight > maxInFlight {
+						maxInFlight = inFlight
+					}
+				}
+			}
+		}
+
+		if maxInFlight > 5 {
+			t.Errorf("Expected peak concurrency <= 5, got %d", maxInFlight)
+		}
+		if getRecordCalls != 12 {
+			t.Errorf("Expected 12 total GetRecord RPCs, got %d", getRecordCalls)
+		}
+		vp := m.orgViewport.View()
+		for i := 1; i <= 12; i++ {
+			want := fmt.Sprintf("Art%d - Ttl%d", i, i)
+			if !strings.Contains(vp, want) {
+				t.Errorf("Expected viewport to contain %q, got:\n%s", want, vp)
+			}
+		}
+	})
+
+	t.Run("UpsertAndSingleDrainSaveToDisk", func(t *testing.T) {
+		cachePath := filepath.Join(t.TempDir(), "org_cache.pb")
+		var placements []*pb.Placement
+		for i := 1; i <= 7; i++ {
+			placements = append(placements, &pb.Placement{
+				Iid:   int64(400 + i),
+				Space: "ShelfA",
+				Unit:  1,
+				Index: int32(i),
+			})
+		}
+
+		mock := &mockClient{
+			getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+				return &pb.GetOrgResponse{
+					Snapshot: &pb.OrganisationSnapshot{
+						Hash:       "hash-7",
+						Placements: placements,
+					},
+				}, nil
+			},
+			getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+				iid := req.GetGetRecordWithId().GetInstanceId()
+				return &pb.GetRecordResponse{
+					Records: []*pb.RecordResponse{
+						{Record: makeOrgTestRecord(iid, iid+1000, fmt.Sprintf("Artist%d", iid), fmt.Sprintf("Title%d", iid))},
+					},
+				}, nil
+			},
+		}
+
+		m := InitialModel(mock, mock, mock)
+		m.cacheManager = NewCacheManager(cachePath)
+		m.state = StateMainApp
+
+		next, orgCmd := m.handleCommandInput("org TestOrg")
+		m = next.(Model)
+		next, batchCmd := m.Update(orgCmd())
+		m = next.(Model)
+
+		if batchCmd == nil {
+			t.Fatalf("Expected batchCmd for 7 misses")
+		}
+		bMsg, ok := batchCmd().(tea.BatchMsg)
+		if !ok {
+			t.Fatalf("Expected tea.BatchMsg")
+		}
+		var queue []recordFetchedMsg
+		for _, c := range bMsg {
+			if c == nil {
+				continue
+			}
+			if rm, ok := c().(recordFetchedMsg); ok {
+				queue = append(queue, rm)
+			}
+		}
+
+		processed := 0
+		for len(queue) > 0 {
+			rm := queue[0]
+			queue = queue[1:]
+
+			next, followCmd := m.Update(rm)
+			m = next.(Model)
+			processed++
+			if followCmd != nil {
+				if nextRM, ok := followCmd().(recordFetchedMsg); ok {
+					queue = append(queue, nextRM)
+				}
+			}
+
+			if processed < 7 {
+				if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
+					t.Errorf("Expected cache file not to be saved before queue drain (processed=%d), stat err=%v", processed, err)
+				}
+			}
+		}
+
+		if processed != 7 {
+			t.Fatalf("Expected 7 processed records, got %d", processed)
+		}
+		if _, err := os.Stat(cachePath); err != nil {
+			t.Fatalf("Expected cache file to exist after queue drain, got stat err=%v", err)
+		}
+
+		reloaded := NewCacheManager(cachePath)
+		if err := reloaded.LoadFromDisk(); err != nil {
+			t.Fatalf("Failed to reload persisted cache: %v", err)
+		}
+		for i := 1; i <= 7; i++ {
+			iid := int64(400 + i)
+			cr, ok := reloaded.GetByInstanceID(iid)
+			if !ok || cr == nil {
+				t.Errorf("Expected IID %d to be persisted in cache", iid)
+				continue
+			}
+			if cr.GetArtist() != fmt.Sprintf("Artist%d", iid) || cr.GetTitle() != fmt.Sprintf("Title%d", iid) {
+				t.Errorf("Unexpected cached record for IID %d: %s - %s", iid, cr.GetArtist(), cr.GetTitle())
+			}
+		}
+	})
+}
+
+func TestStateOrgView_PartialFetchErrorFallbackAndSpinnerStop(t *testing.T) {
+	mock := &mockClient{
+		getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+			return &pb.GetOrgResponse{
+				Snapshot: &pb.OrganisationSnapshot{
+					Hash: "hash-partial-err",
+					Placements: []*pb.Placement{
+						{Iid: 701, Space: "ShelfA", Unit: 1, Index: 1},
+						{Iid: 702, Space: "ShelfA", Unit: 1, Index: 2},
+					},
+				},
+			}, nil
+		},
+		getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+			iid := req.GetGetRecordWithId().GetInstanceId()
+			if iid == 702 {
+				return nil, fmt.Errorf("rpc failure for 702")
+			}
+			return &pb.GetRecordResponse{
+				Records: []*pb.RecordResponse{
+					{Record: makeOrgTestRecord(701, 7001, "Aphex Twin", "SAW 85-92")},
+				},
+			}, nil
+		},
+	}
+
+	m := InitialModel(mock, mock, mock)
+	m.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
+	m.state = StateMainApp
+
+	next, orgCmd := m.handleCommandInput("org TestOrg")
+	m = next.(Model)
+	next, batchCmd := m.Update(orgCmd())
+	m = next.(Model)
+
+	if batchCmd == nil {
+		t.Fatalf("Expected batchCmd for uncached placements")
+	}
+	bMsg, ok := batchCmd().(tea.BatchMsg)
+	if !ok {
+		t.Fatalf("Expected tea.BatchMsg")
+	}
+	for _, c := range bMsg {
+		if c == nil {
+			continue
+		}
+		if rm, ok := c().(recordFetchedMsg); ok {
+			next, _ = m.Update(rm)
+			m = next.(Model)
+		}
+	}
+
+	vp := m.orgViewport.View()
+	if !strings.Contains(vp, "Aphex Twin - SAW 85-92") {
+		t.Errorf("Expected resolved record 701 in viewport, got:\n%s", vp)
+	}
+	if !strings.Contains(vp, "Release #702") {
+		t.Errorf("Expected fallback 'Release #702' in viewport, got:\n%s", vp)
+	}
+
+	_, tickCmd := m.Update(m.orgSpinner.Tick())
+	if tickCmd != nil {
+		t.Errorf("Expected spinner to stop (nil cmd) after all fetches settle, got non-nil cmd")
+	}
+}
+
+func TestStateOrgView_EarlyExitStaleResponseGuard(t *testing.T) {
+	currentOrg := ""
+	mock := &mockClient{
+		getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+			if req.GetOrgName() == "Org1" {
+				return &pb.GetOrgResponse{
+					Snapshot: &pb.OrganisationSnapshot{
+						Hash:       "hash-org1",
+						Placements: []*pb.Placement{{Iid: 801, Space: "S1", Unit: 1, Index: 1}},
+					},
+				}, nil
+			}
+			if req.GetOrgName() == "Org2" {
+				return &pb.GetOrgResponse{
+					Snapshot: &pb.OrganisationSnapshot{
+						Hash:       "hash-org2",
+						Placements: []*pb.Placement{{Iid: 802, Space: "S2", Unit: 1, Index: 1}},
+					},
+				}, nil
+			}
+			return &pb.GetOrgResponse{
+				Snapshot: &pb.OrganisationSnapshot{
+					Hash:       "hash-org3",
+					Placements: []*pb.Placement{{Iid: 803, Space: "S3", Unit: 1, Index: 1}},
+				},
+			}, nil
+		},
+		getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+			iid := req.GetGetRecordWithId().GetInstanceId()
+			_ = currentOrg
+			return &pb.GetRecordResponse{
+				Records: []*pb.RecordResponse{
+					{Record: makeOrgTestRecord(iid, iid+1000, fmt.Sprintf("StaleArtist%d", iid), fmt.Sprintf("StaleTitle%d", iid))},
+				},
+			}, nil
+		},
+	}
+
+	cachePath := filepath.Join(t.TempDir(), "stale_cache.pb")
+	m := InitialModel(mock, mock, mock)
+	m.cacheManager = NewCacheManager(cachePath)
+	m.state = StateMainApp
+
+	// Enter Org1, capture cmd, exit, enter Org2
+	next, orgCmd1 := m.handleCommandInput("org Org1")
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(Model)
+	next, orgCmd2 := m.handleCommandInput("org Org2")
+	m = next.(Model)
+
+	// Stale orgFetchedMsg from Org1 should be ignored
+	staleOrgMsg := orgCmd1()
+	next, staleCmd := m.Update(staleOrgMsg)
+	m = next.(Model)
+	if m.orgSnapshot != nil {
+		t.Errorf("Expected stale Org1 snapshot to be ignored, got hash %q", m.orgSnapshot.GetHash())
+	}
+	if staleCmd != nil {
+		t.Errorf("Expected nil cmd when ignoring stale Org1 orgFetchedMsg")
+	}
+
+	// Stale error orgFetchedMsg from Org1 should also be ignored
+	next, _ = m.Update(orgFetchedMsg{err: fmt.Errorf("stale org1 error")})
+	m = next.(Model)
+	if m.inlineErrMsg != "" {
+		t.Errorf("Expected stale Org1 error to be ignored, got inlineErrMsg=%q", m.inlineErrMsg)
+	}
+
+	// Process Org2 orgFetchedMsg to obtain Org2's recordFetchCmd
+	next, batchCmd2 := m.Update(orgCmd2())
+	m = next.(Model)
+	if m.orgSnapshot == nil || m.orgSnapshot.GetHash() != "hash-org2" {
+		t.Fatalf("Expected Org2 snapshot to be applied, got %+v", m.orgSnapshot)
+	}
+	bMsg2, ok := batchCmd2().(tea.BatchMsg)
+	if !ok {
+		t.Fatalf("Expected tea.BatchMsg for Org2")
+	}
+	var staleRecMsg recordFetchedMsg
+	foundRec := false
+	for _, c := range bMsg2 {
+		if c == nil {
+			continue
+		}
+		if rm, ok := c().(recordFetchedMsg); ok {
+			staleRecMsg = rm
+			foundRec = true
+			break
+		}
+	}
+	if !foundRec {
+		t.Fatalf("Expected recordFetchedMsg in Org2 batch")
+	}
+
+	// Exit Org2 and enter Org3
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(Model)
+	next, orgCmd3 := m.handleCommandInput("org Org3")
+	m = next.(Model)
+	next, _ = m.Update(orgCmd3())
+	m = next.(Model)
+
+	// Feed stale recordFetchedMsg from Org2 into Org3
+	next, _ = m.Update(staleRecMsg)
+	m = next.(Model)
+
+	if _, exists := m.resolvedRecords[802]; exists {
+		t.Errorf("Expected stale record 802 from Org2 to be ignored in Org3")
+	}
+	if _, ok := m.cacheManager.GetByInstanceID(802); ok {
+		t.Errorf("Expected stale record 802 from Org2 not to be upserted into cacheManager")
+	}
+}
+
+func TestStateOrgView_HashSlotDebugFlags(t *testing.T) {
+	t.Run("HashFlagPassedToGetOrg", func(t *testing.T) {
+		var gotOrgName, gotHash string
+		mock := &mockClient{
+			getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+				gotOrgName = req.GetOrgName()
+				gotHash = req.GetHash()
+				return &pb.GetOrgResponse{
+					Snapshot: &pb.OrganisationSnapshot{Hash: req.GetHash()},
+				}, nil
+			},
+		}
+
+		m := InitialModel(mock, mock, mock)
+		m.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
+		m.state = StateMainApp
+
+		next, cmd := m.handleCommandInput("org --org MyOrg --hash snap-hash-42")
+		m = next.(Model)
+		_ = cmd()
+
+		if gotOrgName != "MyOrg" {
+			t.Errorf("Expected OrgName 'MyOrg', got %q", gotOrgName)
+		}
+		if gotHash != "snap-hash-42" {
+			t.Errorf("Expected Hash 'snap-hash-42', got %q", gotHash)
+		}
+	})
+
+	multiSlotSnapshot := func() *pb.OrganisationSnapshot {
+		return &pb.OrganisationSnapshot{
+			Hash: "hash-slots",
+			Placements: []*pb.Placement{
+				{Iid: 901, Space: "ShelfA", Unit: 1, Index: 1}, // slot 1
+				{Iid: 902, Space: "ShelfA", Unit: 1, Index: 2}, // slot 1
+				{Iid: 903, Space: "ShelfA", Unit: 2, Index: 3}, // slot 2
+				{Iid: 904, Space: "ShelfB", Unit: 1, Index: 4}, // slot 3
+				{Iid: 905, Space: "ShelfB", Unit: 1, Index: 5}, // slot 3
+			},
+		}
+	}
+
+	t.Run("SlotFlagSequentialSpaceUnitFiltering", func(t *testing.T) {
+		var requestedIIDs []int64
+		mock := &mockClient{
+			getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+				return &pb.GetOrgResponse{Snapshot: multiSlotSnapshot()}, nil
+			},
+			getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+				iid := req.GetGetRecordWithId().GetInstanceId()
+				requestedIIDs = append(requestedIIDs, iid)
+				return &pb.GetRecordResponse{
+					Records: []*pb.RecordResponse{
+						{Record: makeOrgTestRecord(iid, iid+1000, fmt.Sprintf("SlotArt%d", iid), fmt.Sprintf("SlotTtl%d", iid))},
+					},
+				}, nil
+			},
+		}
+
+		m := InitialModel(mock, mock, mock)
+		m.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
+		m.state = StateMainApp
+
+		next, orgCmd := m.handleCommandInput("org MyOrg --slot 3")
+		m = next.(Model)
+		next, batchCmd := m.Update(orgCmd())
+		m = next.(Model)
+
+		if len(m.orgPlacements) != 2 {
+			t.Fatalf("Expected 2 placements in slot 3 (ShelfB/1), got %d", len(m.orgPlacements))
+		}
+		if batchCmd != nil {
+			bMsg, ok := batchCmd().(tea.BatchMsg)
+			if ok {
+				for _, c := range bMsg {
+					if c == nil {
+						continue
+					}
+					if rm, ok := c().(recordFetchedMsg); ok {
+						next, _ = m.Update(rm)
+						m = next.(Model)
+					}
+				}
+			}
+		}
+
+		if len(requestedIIDs) != 2 {
+			t.Fatalf("Expected GetRecord called only for slot 3 IIDs (904, 905), got %v", requestedIIDs)
+		}
+		vp := m.orgViewport.View()
+		if !strings.Contains(vp, "SlotArt904 - SlotTtl904") || !strings.Contains(vp, "SlotArt905 - SlotTtl905") {
+			t.Errorf("Expected slot 3 records in viewport, got:\n%s", vp)
+		}
+		if strings.Contains(vp, "ShelfA") {
+			t.Errorf("Expected ShelfA placements to be filtered out, got:\n%s", vp)
+		}
+	})
+
+	t.Run("SlotFlagOutOfRangeEmptyMessage", func(t *testing.T) {
+		getRecordCalls := 0
+		mock := &mockClient{
+			getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+				return &pb.GetOrgResponse{Snapshot: multiSlotSnapshot()}, nil
+			},
+			getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+				getRecordCalls++
+				return &pb.GetRecordResponse{}, nil
+			},
+		}
+
+		m := InitialModel(mock, mock, mock)
+		m.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
+		m.state = StateMainApp
+
+		next, orgCmd := m.handleCommandInput("org MyOrg --slot 99")
+		m = next.(Model)
+		next, batchCmd := m.Update(orgCmd())
+		m = next.(Model)
+
+		if batchCmd != nil {
+			t.Errorf("Expected nil cmd (no spinner) for empty slot filter")
+		}
+		if getRecordCalls != 0 {
+			t.Errorf("Expected 0 GetRecord RPCs for empty slot filter, got %d", getRecordCalls)
+		}
+		vp := m.orgViewport.View()
+		if !strings.Contains(vp, "No records found in slot 99.") {
+			t.Errorf("Expected 'No records found in slot 99.' in viewport, got:\n%s", vp)
+		}
+	})
+
+	t.Run("EmptySnapshotMessage", func(t *testing.T) {
+		for _, cmdStr := range []string{"org MyOrg", "org MyOrg --slot 1"} {
+			getRecordCalls := 0
+			mock := &mockClient{
+				getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+					return &pb.GetOrgResponse{
+						Snapshot: &pb.OrganisationSnapshot{Hash: "empty"},
+					}, nil
+				},
+				getRecordFunc: func(req *pb.GetRecordRequest) (*pb.GetRecordResponse, error) {
+					getRecordCalls++
+					return &pb.GetRecordResponse{}, nil
+				},
+			}
+
+			m := InitialModel(mock, mock, mock)
+			m.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
+			m.state = StateMainApp
+
+			next, orgCmd := m.handleCommandInput(cmdStr)
+			m = next.(Model)
+			next, batchCmd := m.Update(orgCmd())
+			m = next.(Model)
+
+			if batchCmd != nil {
+				t.Errorf("[%s] Expected nil cmd (no spinner) for empty snapshot", cmdStr)
+			}
+			if getRecordCalls != 0 {
+				t.Errorf("[%s] Expected 0 GetRecord RPCs for empty snapshot, got %d", cmdStr, getRecordCalls)
+			}
+			vp := m.orgViewport.View()
+			if !strings.Contains(vp, "No placements found in snapshot.") {
+				t.Errorf("[%s] Expected 'No placements found in snapshot.' in viewport, got:\n%s", cmdStr, vp)
+			}
+		}
+	})
+
+	t.Run("DebugFlagSuffix", func(t *testing.T) {
+		mock := &mockClient{
+			getOrgFunc: func(req *pb.GetOrgRequest) (*pb.GetOrgResponse, error) {
+				return &pb.GetOrgResponse{
+					Snapshot: &pb.OrganisationSnapshot{
+						Hash: "hash-debug",
+						Placements: []*pb.Placement{
+							{Iid: 10, Space: "ShelfA", Unit: 1, Index: 1, OriginalIndex: 7, Observations: "tight fit", Width: 12.5},
+						},
+					},
+				}, nil
+			},
+		}
+
+		// With --debug
+		m := InitialModel(mock, mock, mock)
+		m.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
+		m.cacheManager.Populate([]*pb.Record{makeOrgTestRecord(10, 100, "Radiohead", "OK Computer")}, time.Now())
+		m.state = StateMainApp
+
+		next, orgCmd := m.handleCommandInput("org MyOrg --debug")
+		m = next.(Model)
+		next, _ = m.Update(orgCmd())
+		m = next.(Model)
+		m.orgViewport.Width = 140
+
+		wantSuffix := " {orig:7 | tight fit | space:ShelfA | width:12.50}"
+		vp := m.orgViewport.View()
+		if !strings.Contains(vp, wantSuffix) {
+			t.Errorf("Expected debug suffix %q in viewport, got:\n%s", wantSuffix, vp)
+		}
+
+		// Without --debug
+		m2 := InitialModel(mock, mock, mock)
+		m2.cacheManager = NewCacheManager(filepath.Join(t.TempDir(), "cache.pb"))
+		m2.cacheManager.Populate([]*pb.Record{makeOrgTestRecord(10, 100, "Radiohead", "OK Computer")}, time.Now())
+		m2.state = StateMainApp
+
+		next, orgCmd = m2.handleCommandInput("org MyOrg")
+		m2 = next.(Model)
+		next, _ = m2.Update(orgCmd())
+		m2 = next.(Model)
+
+		vp2 := m2.orgViewport.View()
+		if strings.Contains(vp2, "{orig:") {
+			t.Errorf("Expected no debug suffix without --debug, got:\n%s", vp2)
+		}
+	})
+}
+
+func TestStateOrgView_AnyKeyErrorDismissal(t *testing.T) {
+	keys := []struct {
+		name string
+		msg  tea.KeyMsg
+	}{
+		{"enter", tea.KeyMsg{Type: tea.KeyEnter}},
+		{"space", tea.KeyMsg{Type: tea.KeySpace}},
+		{"a", tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")}},
+		{"q", tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")}},
+		{"esc", tea.KeyMsg{Type: tea.KeyEsc}},
+	}
+
+	for _, tc := range keys {
+		t.Run(tc.name, func(t *testing.T) {
+			m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+			m.state = StateOrgView
+			m.inlineErrMsg = "org lookup failed"
+
+			next, cmd := m.Update(tc.msg)
+			m = next.(Model)
+
+			if m.state != StateMainApp {
+				t.Errorf("Expected key %q to dismiss error and return to StateMainApp, got %v", tc.name, m.state)
+			}
+			if m.inlineErrMsg != "" {
+				t.Errorf("Expected inlineErrMsg to be cleared, got %q", m.inlineErrMsg)
+			}
+			if cmd != nil {
+				t.Errorf("Expected nil cmd on error dismissal, got non-nil cmd")
+			}
+		})
+	}
+
+	t.Run("ctrl+c_quits", func(t *testing.T) {
+		m := InitialModel(&mockClient{}, &mockClient{}, &mockClient{})
+		m.state = StateOrgView
+		m.inlineErrMsg = "org lookup failed"
+
+		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+		if cmd == nil {
+			t.Fatalf("Expected quit cmd on ctrl+c")
+		}
+		if _, isQuit := cmd().(tea.QuitMsg); !isQuit {
+			t.Errorf("Expected tea.QuitMsg on ctrl+c, got %T", cmd())
+		}
+	})
 }
 
