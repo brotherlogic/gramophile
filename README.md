@@ -1,161 +1,98 @@
-# gramophile
+# Gramophile
 
-Gramophile is a system for managing your record collection through Discogs.
-Gramophile is not a system to support business selling. It is still under development.
+Gramophile helps you organize your physical vinyl record collection (shelves, boxes, and compartments) backed by your Discogs account.
 
-## Prober
+It ships two complementary clients that share your credentials (`~/.gramophile`) and local collection cache (`~/.gramophile_cache`):
 
-Probers validate the login process and rebuild the user db.
+- **`gramophile`** — Interactive Terminal User Interface (TUI) focused on blessed v1 organization workflows.
+- **`gram`** — Command-Line Interface (CLI) with blessed v1 parity plus additional experimental commands.
 
-## Development
+## Installation
 
-Gramophile is built with Go.
-Current Go version: 1.26.2
+### Pre-built Binaries (GitHub Releases)
 
-## Features
-- JustState Refresh Priority Adjustment: Configures `RefreshState` queue tasks generated from `RefreshRecord` with `JustState` enabled to run at `PRIORITY_NORMAL` instead of `PRIORITY_HIGH`, preventing state refreshes from blocking high-priority intent processing.
-- LocateRecord: Provides functionality to query the location of records within the collection via the `gram locate` CLI command. It displays the artist name along with the title, and the shelf width percentage where the record is located.
-- Stylized ASCII Logo Header: Terminal User Interface features a custom ANSI Shadow ASCII art logo styled with Lip Gloss that persists across all views throughout the application session.
-- Organization Configuration Wizard: A guided interactive Terminal User Interface (TUI) wizard built with Bubble Tea and Charm Huh to help configure physical storage organizations (shelves, boxes) mapping to Discogs folders.
-- Organization View: Terminal User Interface mode for viewing physical record organization placement layout and snapshots via `org` / `orgview` command parsing (supporting `--org`, `--slot`, `--hash`, `--debug` flags).
-- Resilient Sale Adjustments & Decoupled Refresh: Evaluates sale price reductions resiliently against missing pricing metadata (such as unlinked sales or missing median prices) and decouples sale adjustment processing from catalog refresh.
-- AdjustSales Queue Task Handler: Registers a dedicated background queue task handler for `QueueElement_AdjustSales` with deduplication key support to process collection sale price adjustments asynchronously.
-- Periodic Sale Adjustment Scheduling: Schedules `AdjustSales` queue tasks periodically in the background validator loop for users with automated price adjustments enabled.
-- Sale Adjustment Failure Reporting & Deduplication: Automatically reports unexpected sale adjustment failures to GitHub via `githubridge` with open-issue deduplication to prevent duplicate bug filings for recurring failure conditions.
-- Resilient Sales Adjustment Loop: Iterates over user sales resiliently in `AdjustSales`, cleanly handling context cancellation and expected pricing conditions while isolating and reporting individual sale failures without terminating the entire adjustment run.
-- Sale Creation Condition Validation & Metadata Persistence: Enforces media and sleeve condition requirements during sale creation in `AddSale`, raising a GitHub issue on missing condition metadata and persisting complete pricing, condition, and timestamp metadata on created sales.
-- Sale Condition Synchronization & Backfill: Preserves existing media and sleeve condition metadata on synced sales and backfills missing conditions from Discogs responses in `SyncSales`.
-- Multi-Sale Adjustment Resilience Integration Testing: End-to-end integration tests verifying the complete asynchronous sale adjustment lifecycle across multi-sale collections with mixed valid and invalid sale states.
-- Record Condition Propagation & Orphan Sale Detection: Automatically propagates media and sleeve condition metadata from local records to linked sales in `HardLink`, and detects active Discogs sales without matching collection records, filing GitHub tracking issues for orphan sales.
-- Raised Max User Queue Size: Expanded per-user throttlable background task queue limit to 200 items.
-- Release Price Statistics Refresh: Updates `GetReleaseStats` integration against modern Discogs structured statistics, accurately recording Low, Median, and High pricing in integer cents and applying fallback defaults on missing or unsold releases.
-- Admin Approval Username Display: Displays the authenticated user's Discogs username on the waitlist status screen while waiting for administrator approval in the Gramophile TUI.
-- Sleeve Condition Propagation & End-to-End Sale Condition Preservation: Propagates sleeve condition metadata in `AdjustSales` when enqueuing price update queue tasks, and verifies complete end-to-end condition preservation through the `AddSale` -> `HardLink` -> `AdjustSales` pipeline with comprehensive integration tests.
-- Post-Median Reduction Cycle Calculation: Accurately calculates post-median price reduction cycles using immediate first-cycle triggering once post-median time has elapsed and adds zero-frequency guards to prevent division by zero in sale adjustments.
-- Post-Median Sale Reduction Integration Testing: Comprehensive end-to-end integration tests verifying the full asynchronous post-median price adjustment workflow, including immediate first-cycle reduction, multi-cycle intervals, static and Discogs Low lower bound constraints, holding states, and queue payload verification.
-- Incremental Listing Sync & Early Termination: Refactors `SyncSales` to support incremental sales sync with early termination when encountering previously synced listings sorted in reverse chronological order.
-- Incremental Order Sync Schema: Defines `SyncOrders` queue task element and adds `last_order_sync` timestamp tracking to `StoredUser` for incremental Discogs order syncing.
-- Periodic Order Sync Scheduling & Admin CLI: Schedules `SyncOrders` queue tasks periodically in the user validator loop for active users and provides `syncorders` admin CLI command to manually enqueue order synchronization tasks.
-- Waitlist User State Display & Live Bypass: Displays the authenticated user's `UserState` enum value during the waitlist admin approval screen in the Gramophile TUI, and bypasses the waitlist screen directly to the main application for live users.
-- Main Application Command Input Bar: Terminal User Interface provides an interactive command input bar in the main application state to issue commands (`locate <release_id>`, `org [name]`, `configure`, `quit`) with inline error reporting and command execution.
-- Flagless & Multi-Word Organization Search: The TUI allows viewing organizations directly via `org [name]` without requiring the `--org` flag, correctly preserving multi-word organization names (e.g., `org 12 Inches`) and defaulting to the configured organization when run without arguments.
-- Interactive Configuration Command & Selection: Supports the core `configure` command in the TUI main application which opens an interactive selection menu with `org` configuration, as well as the `configure org` direct shortcut.
-- Streamlined Main Application Screen: Cleared the transitional "Handoff to main application complete" placeholder from the TUI main application view for a cleaner command interface.
-- Toggleable Command Help in TUI: The main application view hides the command list by default and allows users to toggle the list of commands on and off by pressing "h", replacing the static footer with contextual "press h for help" / "press h to hide help" guidance.
-- Streamlined Organization View Layout: Formats organization placements cleanly as `[<index>] <artist - title> [ <shelf> / <slot> ]` (e.g. `[1] Andrew Bird - Are You Serious [ Main Shelves / 1]`), omitting verbose labels and width metrics, and streamlines the view to display the organization hash in the header without redundant organization header lines.
-- GetRecord All Records Schema: Extends the `GetRecordRequest` protobuf message with `bool get_all_records = 7` in the request oneof to support retrieving all records in a collection.
-- Sequential Sales Pagination & LinkSales Triggering: Refactors `ProcessRefreshSales` to fetch inventory pages sequentially, trigger `LinkSales` upon completion or early termination, and decouple deletion pruning from routine incremental syncs.
-- Animated Spinner on Organization View Loading: Replaces static "Loading..." placeholders with an animated Bubble Tea spinner in the TUI organization view while record details are asynchronously loaded for placements.
-- Async Refresh for Missing High Price: Triggers an asynchronous release refresh task during `RefreshRecord` whenever a record has no high price recorded, ensuring pricing statistics are updated even if `JustState` is requested.
-- Incremental Order Sync Worker: Implements `SyncOrders` and `ProcessSyncOrders` background processing logic to synchronize Discogs marketplace orders incrementally, detect sold marketplace items, transition sale records to SOLD status with exact sold dates and price updates, and trigger downstream sale linking.
-- Unified Local Cache Protobuf Schema: Defines the unified `LocalCache` (`CachedInstance`, `CachedRelease`, `LocalCache`) protobuf messages in `proto/gramophile.proto` with generated Go bindings, persisted behind a 5-byte `GRMC\x01` magic/version header to replace the removed legacy cache schemas.
-- GetRecord All Records Handler: Implements backend support in `server/getrecord.go` for retrieving all collection records via `GetRecordRequest` with `get_all_records = true`, bypassing expensive history and sales lookups unless explicitly requested.
-- Forced Full Sales Synchronization: Disables early termination and bypasses the 24-hour rate limit when `Force: true` is provided on `RefreshSales` queue elements, and sets `Force: true` on `admin_cli syncsales` to support manual full inventory resynchronization.
-- End-to-End Incremental Order Sync Integration Testing: Comprehensive integration tests validating the full incremental order sync pipeline, including background queue execution, sale status transitions to SOLD with price updates, LinkSales dispatch and record metadata linking, cold start and subsequent sync lookback behavior, multi-page order pagination, cancelled order filtering, and idempotency.
-- Gram Sales CLI Module: Added `gram sales` command in `gram/sales.go` to list active marketplace listings (`FOR_SALE`), inspect sale prices, conditions, and listing dates, with `--all` support for inspecting all listings.
-- Admin CLI Queue Intention and Priority Fixes: Ensures `admin_cli syncsales` and `adjustsales` configure `Intention`, `Priority: HIGH`, and current `RunDate` to prevent tasks from being dropped by the queue worker for missing intentions.
-- Version Tracking & Build Stamping: Implements package-level version tracking and resolution in the Gramophile TUI supporting injected build flags (via `-ldflags "-X main.Version=..."`), module build info, VCS git commit revisions, and development fallbacks.
-- Record Cache Manager: Adapts `gram` (CLI) to the shared `localcache` Go package (`localcache.Store`) and single `~/.gramophile_cache` file shared with `gramophile` (TUI), retaining an independent per-entry 7-day stale-while-revalidate TTL, singleflight deduplication, worker concurrency rate limiting, exponential backoff gRPC retries, and automatic legacy/corrupt cache detection, removal, and recovery.
-- Auto-Updater Engine: Implements the `Updater` engine and GitHub Releases client for the Gramophile TUI, supporting update checks against the latest releases, platform asset matching, atomic binary downloads with permission validation, and automated process restart.
-- Incremental Sales Sync Integration Testing: End-to-end integration tests in `integration/sales_test.go` verifying the complete sales synchronization lifecycle across multiple pages, including cold-start pagination, incremental sync with early termination on previously seen listings, record linking, and timestamp progression.
-- TUI Auto-Updater State Machine Integration: Integrates the auto-updater engine into the Gramophile TUI Bubble Tea state machine and lifecycle hooks with periodic background polling, update detection, atomic binary application, and dev-mode suppression.
-- Terminal TTY Spinner and In-Place Resolution Helper: Implements `TerminalRenderer` and `ResolutionSession` in `gram/render.go` supporting interactive ANSI in-place spinners (`Loading...` and dynamic retry indicators `Loading [Cache Failure #N]...`) for uncached record resolutions in TTY sessions, with clean text fallback suppressing ANSI escape sequences in redirected and piped environments.
-- Interactive Locate Search Infrastructure: Adds support for zero-argument `locate` invocations in the Gramophile TUI, introducing `StateLocateSearch` and asynchronous background collection index caching via `GetRecordRequest.get_all_records` to prepare for interactive fuzzy and substring search.
-- Interactive Locate Search & Filtering: Adds real-time substring filtering, duplicate release disambiguation (displaying release ID and folder location metadata), keyboard navigation (`up`/`down`/`k`/`j`), selection execution, and view rendering in the Gramophile TUI locate search interface.
-- Record Cache & Interactive Resolution in Org CLI: Integrates `RecordCacheManager` and `TerminalRenderer` into the `gram org` CLI command, replacing per-placement remote lookups with cached reads, in-place interactive spinners for uncached placements in TTY environments, and clean synchronous line rendering without ANSI escapes when piped or redirected.
-- Persistent TUI Version and Update Status Footer: Displays a persistent styled footer (Lip Gloss dimmed `#666666`) across all views in the Gramophile TUI, showing current version information and dynamic auto-updater statuses (idle, checking, updating with version targets, restarting, error retries, and dev-mode indicators).
-- Record Cache & Context Resolution in Locate CLI: Integrates `RecordCacheManager` and `TerminalRenderer` into the `gram locate` CLI command, caching target release and surrounding context records (`before` / `after`), displaying interactive in-place spinners during resolution in TTY sessions, and outputting clean formatted text in piped or non-interactive environments.
-- ReconcileSales Protobuf Schema: Defines the `ReconcileSales` queue task element and adds `last_sale_reconcile` timestamp tracking to `StoredUser` to support full inventory sales reconciliation and sale pruning.
-- ReconcileSales Worker & Inventory Traversal: Implements the background queue task handler and full multi-page inventory traversal for `ReconcileSales` with early termination disabled, atomic deletion pruning via `CleanSales` and user reconciliation timestamp updates upon final page completion, downstream `LinkSales` dispatch, and Prometheus metric tracking.
-- ReconcileSales Periodic Scheduling & Admin CLI: Evaluates and schedules weekly `ReconcileSales` tasks in the background validator loop when the cadence exceeds 7 days, and provides the `reconcilesales` admin CLI command to manually trigger full sales inventory reconciliation.
-- End-to-End Sales Reconciliation Integration Testing: Comprehensive integration tests in `integration/sales_test.go` validating the complete decoupled sales reconciliation pipeline, including full multi-page inventory traversal with early termination disabled, atomic deletion pruning via `CleanSales`, dangling reference cleanup via `LinkSales`, user reconciliation timestamp persistence, and non-pruning behavior during standard incremental sales refreshes.
-- Shared Local Cache Package: Provides the unified `localcache` Go package backing a single `~/.gramophile_cache` file shared between `gramophile` (TUI) and `gram` (CLI), using the `GRMC\x01` magic/version header for deterministic automatic legacy/corrupt cache detection, removal, and recovery.
-- Collection Cache Manager: Adapts `gramophile` (TUI) to the shared `localcache.Store` at `~/.gramophile_cache` with atomic `0600` persistence, in-memory index lookups (instance ID, release ID, lexical search), an independent 7-day full-collection sync TTL (`last_full_sync_time`), and automatic legacy/corrupt cache detection, removal, and recovery.
-- Release Deduplication and Multi-Term Search Filtering in TUI: Indexes the user's collection into deduplicated release entries collapsing multiple physical copies per release, precomputes searchable artist and title keys sorted alphabetically by artist and title, and provides real-time multi-term space-delimited filtering in the Gramophile TUI locate search interface.
-- Multi-Copy Version Formatting and Fallback Resolution in TUI: Formats physical record copies and shelf locations for multi-copy releases in the Gramophile TUI, resolving format descriptions and shelf locations with graceful fallbacks ("Unknown Format", "Unassigned Shelf").
-- TUI Non-Blocking Startup & Cache Lifecycle Integration: Integrates CacheManager into the Bubble Tea TUI Model in cmd/gramophile, enabling instant offline startup from local disk cache, asynchronous background collection synchronization when the cache is absent or expired past TTL, and graceful degraded offline fallback when network connectivity is unavailable.
-- Version Selection State Machine and Keyboard Navigation in TUI: Introduces the secondary disambiguation state `StateLocateVersionSelect` and keyboard navigation contracts in the Gramophile TUI, allowing direct bypass on single-copy releases, version selection on multi-copy releases, Esc navigation preservation, and q-quit suppression.
-- Windowed Viewport Scrolling and Lip Gloss Rendering in TUI Search: Implements a 10-row windowed viewport with boundary clamping for primary collection search in the Gramophile TUI, counter indicator showing displayed range and total record counts, animated collection loading spinner, empty state messaging, and styled Lip Gloss rendering for release search and secondary multi-copy version selection.
-- Priority Record Fetching and Dynamic Placeholder Resolution in TUI Locate Search: Implements in-flight priority individual record fetching and dynamic placeholder rendering (`> Loading Release #<ID>... [Fetching]`) in the Gramophile TUI locate search interface when uncached records are accessed, dynamically replacing placeholders with resolved artist and title details upon asynchronous resolution.
-- Slot Move Computation and Topological Move Ordering: Implements snapshot slot diffing in `org/diff.go` to compute physical slot and shelf changes while ignoring intra-slot index shifts, and topologically orders moves using Kahn's algorithm to ensure destination slots are vacated before incoming records arrive, with graceful ascending slot fallback for dependency cycles.
-- Cache Health Status Badge in TUI Footer: Displays a Lip Gloss styled cache synchronization health status badge in the Gramophile TUI footer (`[Cache: Ready]` in green `#00D787`, `[Cache: Syncing]` in yellow `#FFD700`, `[Cache: Stale (Offline)]` in amber/orange `#FF8700`, and `[Cache: Rebuilding]` in purple/magenta `#AF00FF`) alongside version and updater status, with graceful fallback when cache status is uninitialized.
-- PrintMoveType Protobuf Schema: Defines the `PrintMoveType` enum (`PRINT_MOVE_TYPE_MOVE` and `PRINT_MOVE_TYPE_SHUFFLE`) and adds the `type` field to `PrintMove` in `proto/gramophile.proto` to categorize collection moves between primary record moves and ripple shuffles.
-- Move Printer Index Sorting and Shuffle Header Formatting: Updates the move printer in `validator/moveprinter.go` to sort unprinted moves by `Index` ascending before dispatching print requests, and conditionally renders `"Gramophile Shuffle: "` headers for shuffle moves versus `"Gramophile Move: "` for cross-organization moves.
-- Comprehensive Move Printing & Snapshot Diffing in ProcessSetFolder: Integrates snapshot diffing, ripple shuffle generation, and sequential printing into ProcessSetFolder in background/notes.go, supporting PrintMoveConfig verification, exit/dest org State A and State B snapshot management, topological move ordering, same-org and cross-org move sequencing, and monotonic print move persistence.
-- Package Scoring and Sale Candidate Protobuf Schema: Extends the protobuf schema in proto/gramophile.proto with package_score fields on Record and Intent messages, introduces GetSaleCandidate, and adds get_sale_candidate to GetRecordRequest to support physical artifact package scoring and organization-based sale candidate querying.
-- Package Score Validation in SetIntent: Implements server-side bounds validation in SetIntent enforcing 0-5 scores with InvalidArgument errors for invalid values, while defaulting unprovided package scores to the -1 sentinel to prevent unintended score overwrites.
-- Background Package Score Intent Worker: Implements ProcessSetPackageScore in background/notes.go to apply and persist package scores (0-5) to database records, ignoring unset sentinels (-1 or outside 0-5), and wires package score processing into ProcessIntents.
-- GetSaleCandidate Endpoint & Multi-Tier Prioritization: Implements the GetSaleCandidate request handler in server/getrecord.go with organization snapshot resolution and a 5-tier deterministic candidate comparator (evaluating lowest Discogs rating, lowest package score, lowest median market price, newest arrival timestamp, and lowest instance ID tie-breaker) to select optimal records for sale.
-- Package Score & Sale Candidate CLI Commands: Implements the `gram packagescore <iid> <0-5>` command to assign physical artifact package scores via SetIntent, and `gram salecandidate <org_name>` command to query and format candidate records for sale (artist, title, Discogs rating, package score, median price, arrival date) for terminal output.
-- Optional Package Score Intent Schema & Package Field Configuration: Updates the Intent protobuf schema in proto/gramophile.proto to make package_score optional for explicit field presence tracking, and defines the PACKAGE_FIELD constant in config/package.go to support Discogs custom field targeting.
-- Package Score Collection Sync Ingestion: Updates collection page sync notes processing in background worker to ingest the Discogs "Package" custom field into record package scores, safely ignoring empty, non-numeric, or out-of-range notes.
-- Intent Package Score Validation & Nil Preservation: Implements server-side validation for optional package_score in SetIntent enforcing range -1 to 5 (with -1 representing reset) and removes legacy defaulting of score 0 to -1 so unprovided intents remain nil and valid 0 ratings are preserved.
-- Discogs Package Custom Field Synchronization: Refactors ProcessSetPackageScore in background worker to synchronize package scores (0-5) to the Discogs "Package" custom field, requiring the custom field precondition, clearing the field on reset (-1), and persisting the record.
-- Package Score CLI Reset Support: Updates the `gram packagescore <iid> <-1-5>` CLI command to accept -1 as a valid rating to clear or reset the physical artifact package score, updating argument bounds validation and usage documentation.
-- IsUnavailable Error Helper: Implements `isUnavailable` error helper in `background/sales_error.go` to traverse wrapped error chains and identify root `codes.Unavailable` gRPC status codes.
-- Suppress GetSale Unavailable Error Alerts: Updates `reportSaleAdjustmentError` in `background/sales_error.go` to suppress GitHub issue creation for transient `codes.Unavailable` errors encountered during `GetSale`, preventing alert spam while preserving alerting for other actions and error codes.
-- Queue Intention for Wants and Background Tasks: Ensures QueueElement enqueue operations in want synchronization (`SyncWants`), record moves, and notes updates include the required `Intention` field, preventing tasks from being dropped by the queue worker for missing intentions.
-- Overall Score Calculation for Sale Candidates: Updates the sale candidate prioritization comparator in `server/getrecord.go` so that records are primarily ranked by their overall score—the sum of the Discogs rating and package score—allowing items with great music but poor packaging (or vice versa) to be considered for sale before items with higher overall quality.
-- Queue Deduplication Keys for Sales and Wants: Implements distinct deduplication keys for RefreshSales, ReconcileSales, and RefreshWant queue elements based on user auth and page/want ID to prevent redundant tasks from accumulating in the queue.
-- Extended Per-User Queue Throttling: Extends per-user queue throttling (`MaxUserQueueSize = 200`) in `queuelogic/logic.go` to include `RefreshSales`, `ReconcileSales`, and `RefreshWant` tasks, preventing a single user from monopolizing the background task queue.
-- Queue Drain ReconcileSales Support and State Synchronization: Updates queue task drainage in queuelogic to include ReconcileSales in JUST_SALES drain requests, fixes task key prefix resolution, synchronizes in-memory queue state (keys, pMap, userCounts, deduplication keys), decrements Prometheus queueLen and queueState metrics upon draining, and returns the exact count of drained elements.
-- StoredUser Sales Sync Active Timestamp: Adds `sale_sync_active_time` field to `StoredUser` in `proto/gramophile.proto` with Go protobuf bindings to track active in-flight sales synchronization operations.
-- Validator Sales Sync Scheduling & Active Sync Lock: Updates user validator logic to track active sales sync timestamps in the database, preventing concurrent RefreshSales and ReconcileSales enqueues while a sales sync is active, and enforcing mutual exclusion between RefreshSales and ReconcileSales in the same validation cycle.
-- Sales Sync Active Lock Lifecycle Management: Manages the `sale_sync_active_time` lock across `ProcessRefreshSales` and `ProcessReconcileSales` background workers, establishing the active lock on page 1, preserving it across intermediate pages, and clearing it upon sync completion or early termination.
-- Sales Sync Active Lock Integration Testing: Adds end-to-end integration tests in `integration/sales_test.go` and extracts importable validation logic into `validatorlogic`, verifying that multi-page sales refresh and reconcile operations cleanly transition through queue execution and validator passes without enqueueing duplicate sync tasks while in-flight and clearing active locks upon completion.
-- Resilient Validator Enqueue Error Handling: Updates `ValidateUser` and `RunValidationLoop` in `validatorlogic` to log enqueue failures instead of failing fatally when background tasks cannot be enqueued or are already present in the queue (`codes.AlreadyExists`), preserving sales sync mutual exclusion and ensuring periodic validation continues across tasks and users without terminating the validator process.
-- Optimized Sale Candidate Evaluation: Optimizes `GetSaleCandidate` evaluation in `server/getrecord.go` to prefer cached snapshots via `GetLatestSnapshot` (falling back to `BuildSnapshot` only when missing or empty) and fetches candidate placement records concurrently via `errgroup` to eliminate RPC timeouts.
-- Manual Token Entry in TUI Login: Adds an interactive text input field in `StateLogin` in the Gramophile TUI (`cmd/gramophile`) for headless and remote environments, exempting `StateLogin` from the global `q` quit shortcut and persisting submitted tokens via `tokenSaver` before transitioning to `StateLoadingSync`.
-- TUI Organization Editing & In-Place Configuration Updates: Lists existing organizations alongside the new organization option in `StateConfigSelect`, pre-populates form fields (`orgName`, `spaceName`, `spaceUnits`, `spaceWidth`, `selectedFolders`, `sortStrategy`) when editing an existing organization in `StateOrgConfig`, and updates existing organizations in place in `OrganisationConfig.Organisations` without creating duplicates.
-- TUI End-to-End Integration Testing: Connects the Bubble Tea TUI `InitialModel` in `cmd/gramophile` to an in-process Gramophile gRPC server (`server.BuildServer`) via `bufconn`, verifying end-to-end user journeys for OAuth and manual token authentication, initial sync and waitlist transitions, organization creation/viewing/in-place updates, and record location queries.
-- Direct TUI Command Prompt Startup: Boots the Gramophile TUI (`cmd/gramophile`) directly into `StateMainApp` with the interactive command prompt without waiting for a startup splash keypress or timer, loading local disk cache and triggering background collection synchronization automatically when authenticated.
-- Resilient Config Update Enqueue & Scoped Wantlist Deduplication: Handles background task deduplication gracefully during `SetConfig` without failing fatally on `codes.AlreadyExists`, scopes `RefreshWantlists` deduplication keys by user auth token, cleans up in-memory deduplication keys upon queue task deletion, and improves deduplication error reporting.
-- Direct Sale Listing Timestamp Persistence: Populates `ListedDate` alongside `TimeCreated`, `TimeRefreshed`, and `LastPriceUpdate` when creating sales directly through `BackgroundRunner.AddSale`.
-- Newest-First Sales Sync & Discogs Posted Timestamp Backfill: Updates `github.com/brotherlogic/discogs` for newest-first `ListSales` ordering and `SaleItem.Posted` timestamps, and updates `BackgroundRunner.SyncSales` to populate and backfill `SaleInfo.ListedDate` from `sale.GetPosted()` for accurate incremental early termination.
-- Non-Destructive HardLink Condition Propagation & Missing-Condition Recovery Sync: Evaluates `Condition` and `SleeveCondition` independently in `HardLink` so empty record conditions never overwrite populated sale conditions, and guards `AdjustSales` and `ProcessUpdateSale` against missing `Condition` or `SleeveCondition` by skipping the adjustment and enqueuing a forced `RefreshSales` task.
-- Collection Notes Condition Extraction: Extracts Discogs collection custom fields `"Media Condition"` and `"Sleeve Condition"` into `record.GetRelease().Condition` and `record.GetRelease().SleeveCondition` during collection page synchronization (`processNotes`) and single-release state refreshes (`RefreshState`).
-- Sales Sync SleeveCondition Backfill & End-to-End Condition Recovery: Updates `github.com/brotherlogic/discogs` to include `SaleItem.SleeveCondition`, populates and backfills `SaleInfo.SleeveCondition` alongside `Condition` in `BackgroundRunner.SyncSales`, and verifies end-to-end recovery of sales missing condition metadata via `RefreshSales`, `HardLink`, and subsequent `AdjustSales` price adjustments.
-- Guarded Sale Price Adjustments in AdjustSales: Guards individual sale price adjustments in `BackgroundRunner.AdjustSales` on `SaleConfig.HandlePriceUpdates == Enabled_ENABLED_ENABLED`, immediately advancing `user.LastSaleAdjust` and persisting the user without modifying sale prices when automatic price updates are disabled.
-- Validator Universal AdjustSales Enqueue & User-Level Sales Staleness Alerting: Injects `ghbclient.GithubridgeClient` into `validatorlogic.ValidateUser`, enqueues `AdjustSales` hourly for all valid users regardless of `SaleConfig.HandlePriceUpdates`, and evaluates user-level sales staleness (`LastSaleRefresh > 7d` or `LastSaleAdjust > 7d`), filing a single deduplicated GitHub issue per user via `githubridge` when staleness is detected.
-- Per-Sale Price Update Staleness Detection & Holding-State Exclusions: Extends `validatorlogic.ValidateUser` sales staleness evaluation to inspect `FOR_SALE` listings when `SaleConfig.HandlePriceUpdates == Enabled_ENABLED_ENABLED`, flagging listings with `LastPriceUpdate > 7d` (including sales stuck on missing pricing or condition metadata) while excluding listings in legitimate holding windows or at their terminal price floor (`REDUCE_TO_MEDIAN`, `REDUCE_TO_MEDIAN_AND_THEN_LOW`, `REDUCE_TO_MEDIAN_AND_THEN_LOW_AND_THEN_STALE`), and consolidating user-level and per-sale staleness into a single deduplicated GitHub issue per user.
-- Validator Wantlist Refresh Scheduling: Evaluates `LastWantlistRefresh` in `validatorlogic.ValidateUser` and enqueues `RefreshWantlists` when wantlist refresh timestamps exceed 24 hours.
-- Self-Healing Missing Sale Pricing Metadata & Staleness Alert Exclusions: Enqueues `RefreshRelease` and `LinkSales` when `AdjustSales` encounters `ErrMissingMetadata` on an active sale, triggers `LinkSales` from `RefreshRelease` whenever record `MedianPrice` or `LowPrice` statistics change, and excludes sales missing required `MedianPrice` or `LowPrice` metadata from per-sale staleness alerts in `validatorlogic`.
-- Want State Alignment & Queue Throttling Recovery: Prevents `RefreshWants` from re-dirtying clean owned wants on every run, marks wants `Clean = false` on state transitions in `mergeWant`, re-enqueues unsynced wantlist entries in `RefreshWantlists` and `SyncWants` when `State != IntendedState`, prioritizes `WANTED` transitions and smaller wantlists against `MaxUserQueueSize` throttling, and avoids poisoning the queue deduplication map when throttled.
-- Target Bound Timestamp Initialization & Monotonic Price Reductions: Initializes `TimeAtMedian`, `TimeAtLow`, and `TimeAtStale` when sales are at or below their respective target bounds (`MedianPrice`, `LowPrice`, `StaleBound`) in `HardLink` and `AdjustSales`, and ensures `adjustPrice` never raises prices back up when a sale is already priced below `MedianPrice` or `lowerBound`.
-- Sale State Reconciliation on FailedPrecondition in UpdateSalePrice: Logs `codes.FailedPrecondition` (HTTP 422) errors in `BackgroundRunner.UpdateSalePrice` and reconciles the sale's `SaleState` and `Condition` via `GetSale` (`SOLD` on `NotFound`, or updated status/condition from Discogs) so stale listings are persisted accurately instead of failing silently on every adjustment cycle.
-- Per-Org Mean Imputation for Sale Candidate Package Score: Computes the per-organization `float64` mean of `package_score` across scored records in `GetSaleCandidate` (`server/getrecord.go`), imputing unset (`0`) package scores with the org mean (falling back to `0.0` when no records are scored) so unscored high-rated records do not outrank explicitly low-scored candidates.
-- PrintMove Grouped Label Shuffle Schema: Extends `PrintMove` in `proto/gramophile.proto` with `label` (field 10) and `repeated grouped_iids` (field 11) fields and regenerated Go protobuf bindings to support grouped label shuffle receipts.
-- Unified Local Cache Protobuf Schema: Defines `CachedInstance`, `CachedRelease`, and `LocalCache` protobuf messages in `proto/gramophile.proto` with regenerated Go bindings to support the shared TUI and CLI local cache schema.
-- AuthCheck Interceptor Onboarding Exemption & Waitlist Gating: Fixes `Server.AuthCheck` (`server/server.go`) to exempt unauthenticated `GetURL` and `GetLogin` requests, allow authenticated non-live users to poll `GetUser` and `GetState` during onboarding sync and waitlist waiting, and reject unauthenticated or non-`USER_STATE_LIVE` requests to protected RPCs with `codes.Unauthenticated`.
-- Non-Mutating Primary Label Resolution (`org.ResolvePrimaryLabel`): Exports a pure, non-mutating `ResolvePrimaryLabel` helper in `org/org.go` that performs case-insensitive alphabetical tie-breaking and `LabelRanking` weight selection while preserving original label casing, and delegates `Org.getLabel` to it.
-- Logical Label Move Grouping & Topological Ordering (`org.GroupAndOrderMoves`): Refactors Kahn's topological sort in `org/diff.go` into a shared generic helper (`topologicalSortBySlot`) and adds `org/group_moves.go` (`SlotKey`, `LogicalMove`, `GroupAndOrderMoves`) to collapse eligible full-label shuffle moves (`>= 2` non-primary records in `GROUPING_GROUP` + `Sort_LABEL_CATNO` foldersets) with exact snapshot placement slice bounds before topological ordering.
-- gramclient Package: Adds `gramclient/`, the single source of truth for the default public gRPC host (`gramophile-grpc.brotherlogic-backend.com:443`), `GRAMOPHILE_HOST` override parsing (`Host()`, scheme-free, defaults to port 443), verified-TLS dialing via `grpc.NewClient` (`NewClient()`, system roots, TLS 1.2+, no plaintext/insecure fallback) and `DescribeError` for clear TLS handshake failures. Not yet used by the TUI or CLI.
-- scripts/matcher.go gramclient Migration: `scripts/matcher.go` now dials the public Gramophile gRPC host via `gramclient.NewClient()` (verified TLS, `defer conn.Close()`) instead of plaintext port 80, and the `scripts` module now depends on a `gramophile` release that includes `gramclient`. A `scripts/matcher_test.go` guard fails if `insecure.NewCredentials` reappears in `scripts/`.
-- gram CLI gramclient Migration: Migrates all 26 dial sites across 25 files in `gram/` to `gramclient.NewClient()` with `defer conn.Close()` (including closing each poll connection in `login.go:getAuthToken`), validates `GRAMOPHILE_HOST` at startup and formats errors via `gramclient.DescribeError` in `gram/cli.go`, and adds a `gram/dial_guard_test.go` static guard prohibiting `insecure.NewCredentials`, `brotherlogic-backend.com:80`, and `grpc.Dial(` in non-test files under `gram/`.
-- TUI gramclient Migration & TLS Error Rendering: Migrates the Gramophile TUI (`cmd/gramophile`) to dial via `gramclient.NewClient()` with verified TLS, stores the resolved host on `Model.host`, renders gRPC TLS handshake and certificate errors through `gramclient.DescribeError`, and adds a static guard test in `cmd/gramophile/main_test.go` ensuring no `insecure.NewCredentials` or plaintext `brotherlogic-backend.com:80` references remain in non-test TUI files.
-- Grouped Label Shuffle Receipt Rendering: Updates `buildRepresentation` in `validatorlogic/moveprinter.go` to render grouped `PRINT_MOVE_TYPE_SHUFFLE` moves with non-empty `Label` in the grouped `Label:` / `Label Move:` receipt format while preserving single-record receipt rendering and atomic print/retry semantics.
-- Grouped Label Shuffle Move Generation in `ProcessSetFolder`: Refactors `buildLocation` into range-based `buildLocationRange` and adds `buildPrintMovesForOrg` in `background/notes.go` to wire `org.GroupAndOrderMoves` into same-org and cross-org move generation, persisting eligible full-label shuffles as single grouped `PrintMove`s (`iid = 0`, `label`, `grouped_iids`) with label-excluded boundary context and graceful fallback to individual ordered moves if grouping record metadata lookup fails.
-- Local Cache Wire Format Codec & Artist/Title Formatting (`localcache/format.go`): Implements `GRMC\x01`-prefixed `Encode`/`Decode` helpers with strict magic, format version, schema version, and unknown-field validation (`ErrCorruptOrLegacy`) plus shared `ExtractArtist`, `ExtractTitle`, and `FormatCLIArtistTitle` helpers for the unified local cache.
-- Local Cache Store Engine (`localcache/store.go`): Implements thread-safe `localcache.Store` with atomic `0600` persistence at `~/.gramophile_cache`, deterministic corrupt/legacy file cleanup and non-destructive I/O error handling, in-memory TUI collection indexing/search (`in_collection == true`), and per-entry TTL CLI instance/release lookups and upserts (including fallback strings) preserving full-sync metadata across tools.
-- Non-Destructive TUI Organisation Editor & Deletion (`cmd/gramophile/org_config.go`): Replaces the legacy 6-field TUI org config wizard with a modular hub-and-sub-screen editor supporting full per-organisation configuration (multi-space add/edit/remove/reorder preserving unsupported `LOOSE` layout, per-folder sort and ordering, density, missing width handling, grouping + artist weights, spill + look-ahead, auto artist translation, and use), clone-before-mutate `SetConfig` persistence, inline validation, exact-name deletion confirmation, and empty-org guidance for `org`.
-- TUI `StateOrgView` Cache-First Bounded Fetching, Flags & Error Dismissal: Resolves organisation snapshot placements from `CacheManager` and `collectionIndex` before fetching deduplicated misses through a bounded concurrency queue (`maxOrgRecordFetchConcurrency = 5`) with single drain-time `SaveToDisk()`, guards against stale async responses via `orgViewGen`, forwards `--hash` to `GetOrg`, filters `--slot` using sequential `(space, unit)` numbering with distinct empty-slot vs. empty-snapshot messaging, appends `{orig:<idx> | <obs> | space:<space> | width:<w>}` under `--debug`, and dismisses `StateOrgView` error screens on any key (except `ctrl+c`).
-- Locate Protobuf Slot Position & Instance Filtering Schema: Extends `Location` (`slot_index = 7`, `slot_total = 8`) and `LocateRecordRequest` (`instance_id = 2`) in `proto/gramophile.proto` with regenerated Go bindings to support exact within-slot positioning and selected-copy lookup.
-- Selected-Copy Filtering & True Within-Slot Position in `LocateRecord` and `gram locate`: Updates `server/locate.go` to honor optional `instance_id` (returning `NotFound` when missing or mismatched with `release_id`, and preserving `InvalidArgument` when the selected copy is unplaced) and compute exact 1-based `(space, unit)` compartment `slot_index`/`slot_total` without mutating snapshots or aggregating across spaces, and updates `gram/locate.go` with `calculateLocationPercentage` to use `slot_index`/`slot_total` with backward-compatible fallback when `slot_total == 0`.
+Download the binaries for your OS and architecture (`linux`, `darwin`, or `windows`; `amd64` or `arm64`) along with `checksums.txt` from the [GitHub Releases](https://github.com/brotherlogic/gramophile/releases) page:
 
+- **TUI:** `gramophile_<os>_<arch>[.exe]`
+- **CLI:** `gram_<os>_<arch>[.exe]`
+- **Checksums:** `checksums.txt` (SHA-256)
 
-## TUI (Terminal User Interface)
+#### Verify Checksums & Install
 
-You can install the Gramophile TUI using standard Go tooling:
+**Linux / macOS:**
+
+```bash
+# Verify SHA-256 checksums for the files you downloaded
+sha256sum -c --ignore-missing checksums.txt   # Linux
+# or: shasum -a 256 -c checksums.txt          # macOS (with matching files present)
+
+# Make executable and move onto your PATH
+chmod +x gramophile_<os>_<arch> gram_<os>_<arch>
+mv gramophile_<os>_<arch> /usr/local/bin/gramophile
+mv gram_<os>_<arch> /usr/local/bin/gram
+```
+
+**Windows (PowerShell):**
+
+```powershell
+Get-FileHash .\gramophile_windows_<arch>.exe -Algorithm SHA256
+Get-FileHash .\gram_windows_<arch>.exe -Algorithm SHA256
+# Compare hashes against checksums.txt, then place both binaries on your PATH.
+```
+
+### Install with Go
+
+If you have Go installed (current Go version: `1.26.2`), you can install both binaries directly:
 
 ```bash
 go install github.com/brotherlogic/gramophile/cmd/gramophile@latest
+go install github.com/brotherlogic/gramophile/gram@latest
 ```
 
-To run the TUI once installed, simply execute:
+## Quickstart
+
+Launch the interactive TUI:
 
 ```bash
 gramophile
 ```
 
+1. **Login (`login`):** If you are not yet authenticated, Gramophile guides you through connecting your Discogs account via interactive browser OAuth, or lets you paste an auth token directly (manual token entry) for headless or remote environments.
+2. **Waitlist Approval & Initial Sync:** New accounts see an administrator waitlist approval status screen showing your Discogs username and account state until promoted to live. Once approved, Gramophile automatically syncs your Discogs collection in the background.
+3. **Configure Physical Shelves (`configure org`):** At the main command prompt (press `h` to toggle help), run `configure org` (or `configure`) to define your physical spaces, shelf counts and widths, Discogs folder mappings, and sorting/grouping rules.
+4. **View & Locate Records (`org` / `locate`):** Run `org` (or `org <name>`) to inspect your physical shelf layout. Run `locate` for interactive search (with multi-copy disambiguation) or `locate <release_id>` to jump straight to a record's shelf and slot position.
+
+## `gram` CLI, Host Configuration & Updates
+
+### CLI Parity & Experimental Commands
+
+The `gram` CLI provides parity for blessed v1 workflows:
+
+- **Blessed v1 commands:** `login`, `user`, `state`, `config`, `org`, `locate`, `update`, `version`, `help`
+
+Additional CLI commands (such as wantlist, sales, listening, and cleaning helpers) are also available and explicitly grouped under `Experimental commands:` when you run:
+
+```bash
+gram help
+```
+
+### Server Host Configuration (`GRAMOPHILE_HOST`)
+
+Both `gramophile` and `gram` connect over verified TLS to `gramophile-grpc.brotherlogic-backend.com:443` by default. To target a different endpoint, set `GRAMOPHILE_HOST` to `host` or `host:port` (without a URL scheme; omitting the port defaults to `443`):
+
+```bash
+export GRAMOPHILE_HOST=your-host.example.com:443
+```
+
+### Updates
+
+- **`gramophile` (TUI):** Automatically checks for official GitHub Releases, verifies SHA-256 checksums, applies the update, and restarts. Auto-update checks are suppressed on development builds.
+- **`gram` (CLI):** Checks for newer releases at most once every 24 hours on interactive terminal sessions and prints a single-line notice to `stderr` so piped `stdout` stays clean. Run `gram update` to download, verify, and replace the binary (pass `--force` to overwrite a development build).
+
 ## Documentation
-- [v1 Requirements](v1/requirements.md): The core feature definitions and user journeys for the v1 release of Gramophile.
+
+- [Welcome & Overview](docs/index.md) — Core v1 features and concepts.
+- [Onboarding Guide](docs/onboarding.md) — TUI Discogs OAuth login, manual token entry, waitlist approval, and initial sync.
+- [Organisations Guide](docs/organisations.md) — Configuring physical spaces, virtual folders, capacities, grouping, and overflow rules.
+- [Syncing Expectations](docs/syncing.md) — How background syncing, rate limits, schedules, and retries work.
+- [v1 Requirements](v1/requirements.md) — Feature definitions and user journeys for the v1 release.

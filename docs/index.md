@@ -1,22 +1,21 @@
 # Welcome to Gramophile
 
-Gramophile is a smart manager for your vinyl record collection, designed to work seamlessly with your Discogs account. 
+Gramophile helps you organize your physical vinyl record collection, designed to work seamlessly with your Discogs account.
 
-While Discogs is a fantastic cataloging tool, it doesn't keep track of your collection's history, help you organize your physical shelves, or automate pricing when selling records. Gramophile fills these gaps by acting as a smart layer on top of Discogs.
+While Discogs is a great cataloging tool, it doesn't map your records to physical shelves, boxes, and compartments. Gramophile v1.0 adds a focused organization layer on top of Discogs so you can configure your storage spaces and quickly find where any record belongs.
 
-## Key Features
+## Core v1 Features
 
-- **Seamless Discogs Sync**: Automatically synchronizes your collections, wantlists, and marketplace listings in the background.
-- **Collection History**: Tracks changes to your collection and wantlists over time, showing you how your collection has evolved.
-- **Physical Shelves & Boxes (Organisations)**: Helps you plan and organize your physical storage. You can define custom layouts, set shelf capacities, group records by artist, and generate instructions for rearranging your physical records.
-- **Sales & Pricing Automation**: Set rules to dynamically update record prices based on marketplace trends and track your sales performance.
-- **Advanced Wantlist Management**: Powerful tools to organize, prioritize, and track records you want to acquire.
-- **Reliable Background Syncing**: Long-running updates are run smoothly in the background, keeping your experience responsive and avoiding rate limits.
+- **Seamless Discogs Collection Sync:** Automatically keeps your collection synchronized with Discogs in the background, handling rate limits and retries for you.
+- **Physical Shelves & Boxes (Organisations):** Define custom physical storage layouts, shelf counts and widths, Discogs folder mappings, sorting rules, grouping, and overflow behavior.
+- **Fast Record Lookup (`locate`):** Find any record's exact shelf, compartment, and position using interactive TUI search (including multi-copy selection) or direct lookup by release ID.
+- **TUI & CLI Support:** Use the `gramophile` TUI for blessed v1 organization workflows, or the `gram` CLI for scriptable access to the same core commands (`login`, `user`, `state`, `config`, `org`, `locate`, `update`, `version`, `help`). Additional experimental commands are available exclusively in the `gram` CLI and labeled as experimental in `gram help`.
+- **Reliable Background Syncing:** Long-running collection imports and refreshes run asynchronously in the background so the clients stay responsive.
 
 ## Getting Started
 
 To learn how to use Gramophile:
-- Read the [Onboarding Guide](onboarding.md) to connect your Discogs account.
+
+- Read the [Onboarding Guide](onboarding.md) to connect your Discogs account via OAuth or manual token entry, check waitlist approval, and complete your initial sync.
 - Read [Syncing Expectations](syncing.md) to understand how Gramophile updates and communicates with Discogs.
 - Read the [Organisations Guide](organisations.md) to set up and manage your physical record shelves.
-
