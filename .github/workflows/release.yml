@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Semantic release version tag (e.g. v1.0.0 or v1.0.0-rc.1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark release as a pre-release (does not overwrite /releases/latest)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Validate version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${VERSION}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid semver version '${VERSION}'. Expected format like v1.0.0 or v1.0.0-rc.1."
+            exit 1
+          fi
+
+      - name: Cross-compile binaries
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+
+          for GOOS in linux darwin windows; do
+            EXT=""
+            if [ "${GOOS}" = "windows" ]; then
+              EXT=".exe"
+            fi
+            for GOARCH in amd64 arm64; do
+              echo "Building gramophile and gram for ${GOOS}/${GOARCH}..."
+              CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
+                go build -trimpath -ldflags "-s -w -X main.Version=${VERSION}" \
+                -o "dist/gramophile_${GOOS}_${GOARCH}${EXT}" ./cmd/gramophile
+              CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
+                go build -trimpath -ldflags "-s -w -X main.Version=${VERSION}" \
+                -o "dist/gram_${GOOS}_${GOARCH}${EXT}" ./gram
+            done
+          done
+
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          (
+            cd dist
+            LC_ALL=C sha256sum gram_* gramophile_* > checksums.txt
+          )
+          test "$(wc -l < dist/checksums.txt)" -eq 12
+          cat dist/checksums.txt
+
+      - name: Create and push annotated git tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/${VERSION}" >/dev/null; then
+            TAG_COMMIT="$(git rev-list -n 1 "${VERSION}")"
+            HEAD_COMMIT="$(git rev-parse HEAD)"
+            if [ "${TAG_COMMIT}" != "${HEAD_COMMIT}" ]; then
+              echo "::error::Tag ${VERSION} already exists on commit ${TAG_COMMIT}, which differs from HEAD (${HEAD_COMMIT})."
+              exit 1
+            fi
+            echo "Tag ${VERSION} already exists on HEAD; skipping tag creation."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "${VERSION}" -m "Release ${VERSION}"
+            git push origin "refs/tags/${VERSION}"
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          ARGS=(
+            "${VERSION}"
+            --title "${VERSION}"
+            --generate-notes
+            --verify-tag
+          )
+          if [ "${PRERELEASE}" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          gh release create "${ARGS[@]}" dist/gram_* dist/gramophile_* dist/checksums.txt

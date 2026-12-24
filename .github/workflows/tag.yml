@@ -1,20 +1,13 @@
-name: Bump Version and Push Tag
-on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - "**.yml"
-jobs:
-    build:
-      runs-on: ubuntu-22.04
-      steps:
-      - uses: actions/checkout@v3
-        with:
-          fetch-depth: '0'
+name: Bump Version and Push Tag (Deprecated)
 
-      - name: Bump version and push tag
-        uses: anothrNick/github-tag-action@1.55.0 # Don't use @master unless you're happy to test the latest version
-        env:
-          GITHUB_TOKEN: ${{ secrets.PERSONAL_TOKEN }}
-          WITH_V: true
+on:
+  workflow_dispatch:
+
+jobs:
+  notice:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deprecated notice
+        run: |
+          echo "Automatic v* tagging on pushes to main has been disabled."
+          echo "Use the manual Release workflow (.github/workflows/release.yml) to cut versioned releases."
