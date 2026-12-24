@@ -105,10 +105,43 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
+
+          # Generate release notes safely within GitHub's 125,000-character body limit.
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "${NOTES_FILE}" "${NOTES_FILE}.tmp"' EXIT
+
+          if [ "${PRERELEASE}" = "true" ]; then
+            PREV_TAG="$(gh release list --limit 1 --json tagName --jq '.[0].tagName // ""' 2>/dev/null || true)"
+            if [ -z "${PREV_TAG}" ] || [ "${PREV_TAG}" = "${VERSION}" ]; then
+              PREV_TAG="$(git for-each-ref --sort=-creatordate --format='%(refname:short)' --count=20 refs/tags | awk -v cur="${VERSION}" '$0 != cur { print; exit }')"
+            fi
+          else
+            PREV_TAG="$(gh release list --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""' 2>/dev/null || true)"
+            if [ -z "${PREV_TAG}" ] || [ "${PREV_TAG}" = "${VERSION}" ]; then
+              PREV_TAG="$(git for-each-ref --sort=-creatordate --format='%(refname:short)' --count=20 refs/tags | awk -v cur="${VERSION}" '$0 != cur && $0 !~ /-/ { print; exit }')"
+            fi
+          fi
+
+          GEN_ARGS=(-f "tag_name=${VERSION}")
+          if [ -n "${PREV_TAG}" ]; then
+            GEN_ARGS+=(-f "previous_tag_name=${PREV_TAG}")
+          fi
+
+          if ! gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${GEN_ARGS[@]}" --jq '.body' > "${NOTES_FILE}" 2>/dev/null || [ ! -s "${NOTES_FILE}" ]; then
+            printf 'Release %s\n' "${VERSION}" > "${NOTES_FILE}"
+          fi
+
+          MAX_NOTES_BYTES=100000
+          if [ "$(wc -c < "${NOTES_FILE}")" -gt "${MAX_NOTES_BYTES}" ]; then
+            head -c "${MAX_NOTES_BYTES}" "${NOTES_FILE}" | iconv -f UTF-8 -t UTF-8 -c > "${NOTES_FILE}.tmp"
+            printf '\n\n*(Release notes truncated to stay within GitHub release size limits.)*\n' >> "${NOTES_FILE}.tmp"
+            mv "${NOTES_FILE}.tmp" "${NOTES_FILE}"
+          fi
+
           ARGS=(
             "${VERSION}"
             --title "${VERSION}"
-            --generate-notes
+            --notes-file "${NOTES_FILE}"
             --verify-tag
           )
           if [ "${PRERELEASE}" = "true" ]; then
