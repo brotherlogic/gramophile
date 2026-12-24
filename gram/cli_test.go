@@ -489,7 +489,7 @@ func TestRunCLITTYFooterOnlyOnSuccess(t *testing.T) {
 func TestDefaultModulesCategorizationAndHelp(t *testing.T) {
 	modules := defaultModules()
 
-	wantBlessed := []string{"login", "user", "state", "config", "org", "locate"}
+	wantBlessed := []string{"login", "user", "state", "config", "org", "locate", "update"}
 	wantExperimental := []string{
 		"get", "want", "wantlist", "sales", "salecandidate",
 		"clean", "listen", "score", "packagescore", "keep",
