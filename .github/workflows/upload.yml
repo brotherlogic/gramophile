@@ -1,8 +1,13 @@
 name: Build and Push to Docker
 on:
   push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.yml'
+      - '**.yaml'
     tags:
-      - '*'
+      - 'v*'
 jobs:
   docker:
     runs-on: ubuntu-latest
@@ -22,12 +27,13 @@ jobs:
         uses: docker/metadata-action@v4
         with:
           images: |
-            brotherlogic/gramophile
+            ${{ secrets.REGISTRY_URL }}/brotherlogic/gramophile
           flavor: |
             latest=false
           tags: |
             type=ref,event=branch
             type=ref,event=pr
+            type=sha
             type=semver,pattern={{version}}
       -
         name: Login to DockerHub
@@ -42,5 +48,5 @@ jobs:
         with:
           push: true
           builder: ${{ steps.buildx.outputs.name }}
-          tags: "${{ secrets.REGISTRY_URL }}/${{ steps.meta.outputs.tags }}"
+          tags: ${{ steps.meta.outputs.tags }}
           platforms: linux/arm64,linux/amd64
