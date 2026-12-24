@@ -20,6 +20,7 @@ type CLIModule struct {
 	Help         string
 	Experimental bool
 	Execute      func(context.Context, []string) error
+	LocalExecute func(context.Context, []string, io.Writer, io.Writer) error
 }
 
 var isTerminalWriter = IsTerminal
@@ -136,6 +137,20 @@ func runCLI(args []string, modules []*CLIModule, buildCtx func() (context.Contex
 		return 0
 	}
 
+	if module.LocalExecute != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		modArgs := []string{}
+		if len(args) > 2 {
+			modArgs = args[2:]
+		}
+		if err := module.LocalExecute(ctx, modArgs, stdout, stderr); err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		return 0
+	}
+
 	host, err := gramclient.Host()
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
@@ -148,6 +163,9 @@ func runCLI(args []string, modules []*CLIModule, buildCtx func() (context.Contex
 		ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
 	}
 	defer cancel()
+
+	emitUpdateNotice := checkUpdateNotice(cmd, resolveVersion(), stderr)
+	defer emitUpdateNotice()
 
 	t := time.Now()
 	modArgs := []string{}
@@ -175,6 +193,7 @@ func defaultModules() []*CLIModule {
 		GetGetConfig(),
 		GetOrganisation(),
 		GetLocate(),
+		GetUpdate(),
 
 		// Experimental commands
 		GetGetRecord(),
