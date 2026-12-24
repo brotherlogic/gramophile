@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -191,6 +192,40 @@ func TestReleaseWorkflowConfig(t *testing.T) {
 		if !strings.Contains(content, snippet) {
 			t.Errorf("release.yml missing required snippet %q", snippet)
 		}
+	}
+}
+
+func TestReleaseWorkflowBoundedNotes(t *testing.T) {
+	content := readWorkflowFile(t, filepath.Join(".github", "workflows", "release.yml"))
+
+	if strings.Contains(content, "--generate-notes") {
+		t.Errorf("release.yml must not pass --generate-notes directly to gh release create (exceeds GitHub 125k char limit when no prior releases exist)")
+	}
+
+	requiredSnippets := []string{
+		"--notes-file",
+		"releases/generate-notes",
+		"previous_tag_name",
+		"MAX_NOTES_BYTES=",
+		"Release %s",
+	}
+	for _, snippet := range requiredSnippets {
+		if !strings.Contains(content, snippet) {
+			t.Errorf("release.yml missing required bounded-notes snippet %q", snippet)
+		}
+	}
+
+	re := regexp.MustCompile(`MAX_NOTES_BYTES=(\d+)`)
+	match := re.FindStringSubmatch(content)
+	if len(match) != 2 {
+		t.Fatalf("release.yml must define numeric MAX_NOTES_BYTES=<bytes>")
+	}
+	maxBytes, err := strconv.Atoi(match[1])
+	if err != nil {
+		t.Fatalf("Failed to parse MAX_NOTES_BYTES=%q: %v", match[1], err)
+	}
+	if maxBytes <= 0 || maxBytes > 125000 {
+		t.Errorf("MAX_NOTES_BYTES=%d must be in (0, 125000]", maxBytes)
 	}
 }
 
