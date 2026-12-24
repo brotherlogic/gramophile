@@ -16,9 +16,10 @@ import (
 func GetGetRecord() *CLIModule {
 
 	return &CLIModule{
-		Command: "get",
-		Help:    "Get a record from the db",
-		Execute: executeGetRecord,
+		Command:      "get",
+		Help:         "Get a record from the db",
+		Experimental: true,
+		Execute:      executeGetRecord,
 	}
 }
 

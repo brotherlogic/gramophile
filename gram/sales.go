@@ -13,9 +13,10 @@ import (
 
 func GetSales() *CLIModule {
 	return &CLIModule{
-		Command: "sales",
-		Help:    "List active sales",
-		Execute: executeSales,
+		Command:      "sales",
+		Help:         "List active sales",
+		Experimental: true,
+		Execute:      executeSales,
 	}
 }
 

@@ -13,9 +13,10 @@ import (
 
 func GetListen() *CLIModule {
 	return &CLIModule{
-		Command: "listen",
-		Help:    "Listen items",
-		Execute: executeListen,
+		Command:      "listen",
+		Help:         "Listen items",
+		Experimental: true,
+		Execute:      executeListen,
 	}
 }
 

@@ -13,9 +13,10 @@ import (
 
 func GetClean() *CLIModule {
 	return &CLIModule{
-		Command: "clean",
-		Help:    "Clean items",
-		Execute: executeClean,
+		Command:      "clean",
+		Help:         "Clean items",
+		Experimental: true,
+		Execute:      executeClean,
 	}
 }
 

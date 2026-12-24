@@ -10,9 +10,10 @@ import (
 
 func GetAdd() *CLIModule {
 	return &CLIModule{
-		Command: "add",
-		Help:    "Add item",
-		Execute: executeAdd,
+		Command:      "add",
+		Help:         "Add item",
+		Experimental: true,
+		Execute:      executeAdd,
 	}
 }
 

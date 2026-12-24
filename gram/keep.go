@@ -12,9 +12,10 @@ import (
 
 func GetKeep() *CLIModule {
 	return &CLIModule{
-		Command: "keep",
-		Help:    "Keep stuff",
-		Execute: executeKeep,
+		Command:      "keep",
+		Help:         "Keep stuff",
+		Experimental: true,
+		Execute:      executeKeep,
 	}
 }
 

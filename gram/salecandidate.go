@@ -15,9 +15,10 @@ import (
 
 func GetSaleCandidate() *CLIModule {
 	return &CLIModule{
-		Command: "salecandidate",
-		Help:    "Get sale candidate for an organisation",
-		Execute: executeSaleCandidate,
+		Command:      "salecandidate",
+		Help:         "Get sale candidate for an organisation",
+		Experimental: true,
+		Execute:      executeSaleCandidate,
 	}
 }
 

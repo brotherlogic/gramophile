@@ -10,9 +10,10 @@ import (
 
 func GetGoalFolder() *CLIModule {
 	return &CLIModule{
-		Command: "goalfolder",
-		Help:    "Goal Folder",
-		Execute: executeGoalFolder,
+		Command:      "goalfolder",
+		Help:         "Goal Folder",
+		Experimental: true,
+		Execute:      executeGoalFolder,
 	}
 }
 
