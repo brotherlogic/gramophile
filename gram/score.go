@@ -10,9 +10,10 @@ import (
 
 func GetScore() *CLIModule {
 	return &CLIModule{
-		Command: "score",
-		Help:    "score release",
-		Execute: executeScore,
+		Command:      "score",
+		Help:         "score release",
+		Experimental: true,
+		Execute:      executeScore,
 	}
 }
 

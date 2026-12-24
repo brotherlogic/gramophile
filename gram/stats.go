@@ -10,9 +10,10 @@ import (
 
 func GetGetSats() *CLIModule {
 	return &CLIModule{
-		Command: "stats",
-		Help:    "Get collection stats",
-		Execute: executeGetStats,
+		Command:      "stats",
+		Help:         "Get collection stats",
+		Experimental: true,
+		Execute:      executeGetStats,
 	}
 }
 

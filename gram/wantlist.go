@@ -11,9 +11,10 @@ import (
 
 func GetWantlist() *CLIModule {
 	return &CLIModule{
-		Command: "wantlist",
-		Help:    "wantlist",
-		Execute: executeWantlist,
+		Command:      "wantlist",
+		Help:         "wantlist",
+		Experimental: true,
+		Execute:      executeWantlist,
 	}
 }
 

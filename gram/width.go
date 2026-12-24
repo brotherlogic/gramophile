@@ -10,9 +10,10 @@ import (
 
 func GetWidth() *CLIModule {
 	return &CLIModule{
-		Command: "width",
-		Help:    "Width",
-		Execute: executeWidth,
+		Command:      "width",
+		Help:         "Width",
+		Experimental: true,
+		Execute:      executeWidth,
 	}
 }
 

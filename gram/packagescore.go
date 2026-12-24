@@ -13,9 +13,10 @@ import (
 
 func GetPackageScore() *CLIModule {
 	return &CLIModule{
-		Command: "packagescore",
-		Help:    "Assign package score to a release",
-		Execute: executePackageScore,
+		Command:      "packagescore",
+		Help:         "Assign package score to a release",
+		Experimental: true,
+		Execute:      executePackageScore,
 	}
 }
 

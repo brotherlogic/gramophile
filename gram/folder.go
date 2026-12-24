@@ -10,9 +10,10 @@ import (
 
 func GetFolder() *CLIModule {
 	return &CLIModule{
-		Command: "folder",
-		Help:    "Move the record",
-		Execute: executeFolder,
+		Command:      "folder",
+		Help:         "Move the record",
+		Experimental: true,
+		Execute:      executeFolder,
 	}
 }
 
