@@ -12,9 +12,10 @@ import (
 
 func GetArrived() *CLIModule {
 	return &CLIModule{
-		Command: "arrived",
-		Help:    "Items have arrived",
-		Execute: executeArrived,
+		Command:      "arrived",
+		Help:         "Items have arrived",
+		Experimental: true,
+		Execute:      executeArrived,
 	}
 }
 

@@ -1,11 +1,15 @@
 //go:build windows
 
-package main
+package selfupdate
 
 import (
 	"os"
 	"os/exec"
 )
+
+func replaceBinary(tmpPath, targetPath string) error {
+	return replaceBinaryRenameAside(tmpPath, targetPath)
+}
 
 func restartBinary(targetPath string) error {
 	cmd := exec.Command(targetPath, os.Args[1:]...)

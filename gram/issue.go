@@ -10,9 +10,10 @@ import (
 
 func GetGetIssue() *CLIModule {
 	return &CLIModule{
-		Command: "issue",
-		Help:    "Get a record with an issue",
-		Execute: executeGetIssue,
+		Command:      "issue",
+		Help:         "Get a record with an issue",
+		Experimental: true,
+		Execute:      executeGetIssue,
 	}
 }
 

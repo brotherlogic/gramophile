@@ -16,9 +16,10 @@ import (
 
 func GetWant() *CLIModule {
 	return &CLIModule{
-		Command: "want",
-		Help:    "want",
-		Execute: executeWant,
+		Command:      "want",
+		Help:         "want",
+		Experimental: true,
+		Execute:      executeWant,
 	}
 }
 

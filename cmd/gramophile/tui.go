@@ -16,6 +16,7 @@ import (
 	pbd "github.com/brotherlogic/discogs/proto"
 	"github.com/brotherlogic/gramophile/gramclient"
 	pb "github.com/brotherlogic/gramophile/proto"
+	"github.com/brotherlogic/gramophile/selfupdate"
 	"github.com/charmbracelet/bubbles/progress"
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -372,7 +373,7 @@ func downloadAndRestartCmd(m Model, release *UpdateRelease) tea.Cmd {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		if err := m.updater.DownloadAndApply(ctx, release.DownloadURL, ""); err != nil {
+		if err := m.updater.DownloadAndApply(ctx, release, ""); err != nil {
 			return updateErrorMsg{err: err}
 		}
 		if err := m.updater.Restart(""); err != nil {
@@ -652,7 +653,7 @@ func (m Model) Init() tea.Cmd {
 	startupCmd := func() tea.Msg {
 		return timeoutMsg{}
 	}
-	if m.version == "dev" || m.version == "" {
+	if selfupdate.IsDevVersion(m.version) {
 		return startupCmd
 	}
 	return tea.Batch(
@@ -1692,11 +1693,20 @@ func renderFooter(m Model) string {
 	}
 	cacheBadge := renderCacheBadge(status)
 
-	if m.version == "dev" || m.version == "vdev" || m.version == "" {
-		if cacheBadge != "" {
-			return footerStyle.Render("vdev (auto-update disabled) | ") + cacheBadge
+	if selfupdate.IsDevVersion(m.version) || m.version == "vdev" {
+		label := "vdev"
+		trimmed := strings.TrimSpace(m.version)
+		if trimmed != "" && !strings.EqualFold(trimmed, "dev") && trimmed != "vdev" && trimmed != "(devel)" {
+			label = trimmed
+			if !strings.HasPrefix(label, "v") {
+				label = "v" + label
+			}
 		}
-		return footerStyle.Render("vdev (auto-update disabled)")
+		devText := fmt.Sprintf("%s (auto-update disabled)", label)
+		if cacheBadge != "" {
+			return footerStyle.Render(devText+" | ") + cacheBadge
+		}
+		return footerStyle.Render(devText)
 	}
 
 	v := m.version

@@ -11,9 +11,10 @@ import (
 
 func GetWeight() *CLIModule {
 	return &CLIModule{
-		Command: "weight",
-		Help:    "weight",
-		Execute: executeWeight,
+		Command:      "weight",
+		Help:         "weight",
+		Experimental: true,
+		Execute:      executeWeight,
 	}
 }
 

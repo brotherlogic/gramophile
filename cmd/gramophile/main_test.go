@@ -6,6 +6,8 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+
+	"github.com/brotherlogic/gramophile/selfupdate"
 )
 
 func TestNoInsecureDialInTUI(t *testing.T) {
@@ -41,6 +43,24 @@ func TestMainUsesGramclient(t *testing.T) {
 	for _, want := range []string{"gramclient.NewClient()", "defer conn.Close()", "m.host ="} {
 		if !strings.Contains(content, want) {
 			t.Errorf("main.go should contain %q", want)
+		}
+	}
+}
+
+func TestMainStartupCleanupAndDelegation(t *testing.T) {
+	data, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatalf("unable to read main.go: %v", err)
+	}
+	content := string(data)
+	for _, want := range []string{`selfupdate.CleanupOldBinary("")`, "selfupdate.ResolveVersion("} {
+		if !strings.Contains(content, want) {
+			t.Errorf("main.go should contain %q", want)
+		}
+	}
+	for _, forbidden := range []string{"isValidSemver", "semverRegex"} {
+		if strings.Contains(content, forbidden) {
+			t.Errorf("main.go should not contain %q after delegating to selfupdate", forbidden)
 		}
 	}
 }
@@ -97,8 +117,12 @@ func TestResolveVersion_Fallback(t *testing.T) {
 			}, true
 		}
 		expected := "v0.0.0-dev+1234567"
-		if got := resolveVersion(); got != expected {
+		got := resolveVersion()
+		if got != expected {
 			t.Errorf("Expected %q, got %q", expected, got)
+		}
+		if !selfupdate.IsDevVersion(got) {
+			t.Errorf("Expected selfupdate.IsDevVersion(%q) to be true", got)
 		}
 	})
 

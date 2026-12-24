@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -34,6 +37,11 @@ func TestUpdater_CheckForUpdate_NewerAvailable(t *testing.T) {
 					"name":                 expectedAsset,
 					"browser_download_url": "https://example.com/download/" + expectedAsset,
 					"size":                 1024,
+				},
+				{
+					"name":                 "checksums.txt",
+					"browser_download_url": "https://example.com/download/checksums.txt",
+					"size":                 128,
 				},
 			},
 		})
@@ -65,6 +73,9 @@ func TestUpdater_CheckForUpdate_NewerAvailable(t *testing.T) {
 	}
 	if rel.Size != 1024 {
 		t.Errorf("expected size 1024, got %d", rel.Size)
+	}
+	if rel.ChecksumURL != "https://example.com/download/checksums.txt" {
+		t.Errorf("expected checksum URL https://example.com/download/checksums.txt, got %s", rel.ChecksumURL)
 	}
 }
 
@@ -146,7 +157,10 @@ func TestUpdater_DownloadAndApply_Success(t *testing.T) {
 		HTTPClient: server.Client(),
 	}
 
-	err := updater.DownloadAndApply(context.Background(), server.URL, targetPath)
+	err := updater.DownloadAndApply(context.Background(), &UpdateRelease{
+		DownloadURL: server.URL,
+		AssetName:   "gramophile",
+	}, targetPath)
 	if err != nil {
 		t.Fatalf("DownloadAndApply failed: %v", err)
 	}
@@ -193,7 +207,10 @@ func TestUpdater_DownloadAndApply_ReadOnlyDir(t *testing.T) {
 		HTTPClient: server.Client(),
 	}
 
-	err := updater.DownloadAndApply(context.Background(), server.URL, targetPath)
+	err := updater.DownloadAndApply(context.Background(), &UpdateRelease{
+		DownloadURL: server.URL,
+		AssetName:   "gramophile",
+	}, targetPath)
 	if err == nil {
 		t.Fatal("expected error when downloading into read-only directory, got nil")
 	}
@@ -213,10 +230,112 @@ func TestUpdater_DownloadAndApply_SizeMismatch(t *testing.T) {
 		HTTPClient: server.Client(),
 	}
 
-	err := updater.DownloadAndApply(context.Background(), server.URL, targetPath)
+	err := updater.DownloadAndApply(context.Background(), &UpdateRelease{
+		DownloadURL: server.URL,
+		AssetName:   "gramophile",
+	}, targetPath)
 	if err == nil {
 		t.Fatal("expected error on size mismatch, got nil")
 	}
+}
+
+func TestUpdater_DownloadAndApply_ChecksumVerification(t *testing.T) {
+	payload := []byte("#!/bin/sh\necho verified\n")
+	sum := sha256.Sum256(payload)
+	validHash := hex.EncodeToString(sum[:])
+
+	t.Run("ValidChecksum", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/binary", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
+			w.WriteHeader(http.StatusOK)
+			w.Write(payload)
+		})
+		mux.HandleFunc("/checksums.txt", func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, "%s  gramophile_linux_amd64\n", validHash)
+		})
+		server := httptest.NewServer(mux)
+		defer server.Close()
+
+		tempDir := t.TempDir()
+		targetPath := filepath.Join(tempDir, "gramophile")
+		if err := os.WriteFile(targetPath, []byte("old"), 0755); err != nil {
+			t.Fatalf("failed to write initial file: %v", err)
+		}
+
+		updater := NewGitHubUpdater()
+		updater.HTTPClient = server.Client()
+
+		err := updater.DownloadAndApply(context.Background(), &UpdateRelease{
+			DownloadURL: server.URL + "/binary",
+			AssetName:   "gramophile_linux_amd64",
+			ChecksumURL: server.URL + "/checksums.txt",
+		}, targetPath)
+		if err != nil {
+			t.Fatalf("expected valid checksum download to succeed, got: %v", err)
+		}
+
+		got, err := os.ReadFile(targetPath)
+		if err != nil {
+			t.Fatalf("failed to read target file: %v", err)
+		}
+		if string(got) != string(payload) {
+			t.Errorf("expected content %q, got %q", string(payload), string(got))
+		}
+	})
+
+	t.Run("ChecksumMismatch", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/binary", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
+			w.WriteHeader(http.StatusOK)
+			w.Write(payload)
+		})
+		mux.HandleFunc("/checksums.txt", func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, "%s  gramophile_linux_amd64\n", strings.Repeat("0", 64))
+		})
+		server := httptest.NewServer(mux)
+		defer server.Close()
+
+		tempDir := t.TempDir()
+		targetPath := filepath.Join(tempDir, "gramophile")
+		if err := os.WriteFile(targetPath, []byte("old"), 0755); err != nil {
+			t.Fatalf("failed to write initial file: %v", err)
+		}
+
+		updater := NewGitHubUpdater()
+		updater.HTTPClient = server.Client()
+
+		err := updater.DownloadAndApply(context.Background(), &UpdateRelease{
+			DownloadURL: server.URL + "/binary",
+			AssetName:   "gramophile_linux_amd64",
+			ChecksumURL: server.URL + "/checksums.txt",
+		}, targetPath)
+		if err == nil {
+			t.Fatal("expected checksum mismatch error, got nil")
+		}
+		if !strings.Contains(err.Error(), "checksum mismatch") {
+			t.Errorf("expected error mentioning checksum mismatch, got: %v", err)
+		}
+
+		got, err := os.ReadFile(targetPath)
+		if err != nil {
+			t.Fatalf("failed to read target file: %v", err)
+		}
+		if string(got) != "old" {
+			t.Errorf("expected original binary %q to remain intact, got %q", "old", string(got))
+		}
+
+		entries, err := os.ReadDir(tempDir)
+		if err != nil {
+			t.Fatalf("failed to read temp dir: %v", err)
+		}
+		for _, entry := range entries {
+			if strings.Contains(entry.Name(), ".tmp.") {
+				t.Errorf("expected temp file to be cleaned up, found %q", entry.Name())
+			}
+		}
+	})
 }
 
 func TestUpdater_Restart_CustomFunc(t *testing.T) {

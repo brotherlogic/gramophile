@@ -10,9 +10,10 @@ import (
 
 func GetSleeve() *CLIModule {
 	return &CLIModule{
-		Command: "sleeve",
-		Help:    "Sets sleeve",
-		Execute: executeSleeve,
+		Command:      "sleeve",
+		Help:         "Sets sleeve",
+		Experimental: true,
+		Execute:      executeSleeve,
 	}
 }
 

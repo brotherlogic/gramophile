@@ -2279,9 +2279,9 @@ func (m *mockUpdater) CheckForUpdate(ctx context.Context, currentVersion string)
 	return nil, nil
 }
 
-func (m *mockUpdater) DownloadAndApply(ctx context.Context, downloadURL string, targetPath string) error {
+func (m *mockUpdater) DownloadAndApply(ctx context.Context, release *UpdateRelease, targetPath string) error {
 	if m.downloadAndApplyFunc != nil {
-		return m.downloadAndApplyFunc(ctx, downloadURL, targetPath)
+		return m.downloadAndApplyFunc(ctx, release, targetPath)
 	}
 	return nil
 }
@@ -2295,41 +2295,47 @@ func (m *mockUpdater) Restart(targetPath string) error {
 
 type mockUpdater struct {
 	checkFunc            func(ctx context.Context, currentVersion string) (*UpdateRelease, error)
-	downloadAndApplyFunc func(ctx context.Context, downloadURL string, targetPath string) error
+	downloadAndApplyFunc func(ctx context.Context, release *UpdateRelease, targetPath string) error
 	restartFunc          func(targetPath string) error
 }
 
 func TestTUI_DevMode_Disabled(t *testing.T) {
 	mock := &mockClient{}
-	m := InitialModel(mock, mock, mock)
-	m.version = "dev"
-	
 	checked := false
-	m.updater = &mockUpdater{
+	mu := &mockUpdater{
 		checkFunc: func(ctx context.Context, currentVersion string) (*UpdateRelease, error) {
 			checked = true
 			return &UpdateRelease{Version: "v1.2.0"}, nil
 		},
 	}
 
-	initCmd := m.Init()
-	if initCmd == nil {
-		t.Fatalf("Expected non-nil initCmd")
-	}
+	for _, devVer := range []string{"dev", "", "(devel)", "v0.0.0-dev+abc1234"} {
+		t.Run("ver_"+devVer, func(t *testing.T) {
+			checked = false
+			m := InitialModel(mock, mock, mock)
+			m.version = devVer
+			m.updater = mu
 
-	// Dev mode: init should only produce timeoutMsg (logo ticker), not checkUpdateCmd or checkForUpdateMsg
-	msg := initCmd()
-	if _, ok := msg.(timeoutMsg); !ok {
-		t.Errorf("Expected timeoutMsg from Init in dev mode, got %T", msg)
-	}
-	if checked {
-		t.Errorf("Expected updater.CheckForUpdate NOT to be called in dev mode")
+			initCmd := m.Init()
+			if initCmd == nil {
+				t.Fatalf("Expected non-nil initCmd for version %q", devVer)
+			}
+
+			// Dev mode: init should only produce timeoutMsg (logo ticker), not a BatchMsg with checkUpdateCmd or periodic tick
+			msg := initCmd()
+			if _, ok := msg.(timeoutMsg); !ok {
+				t.Errorf("Expected timeoutMsg from Init in dev mode (%q), got %T", devVer, msg)
+			}
+			if checked {
+				t.Errorf("Expected updater.CheckForUpdate NOT to be called in dev mode (%q)", devVer)
+			}
+		})
 	}
 
 	// In non-dev mode, Init should return a batch command that dispatches update checking
 	mNonDev := InitialModel(mock, mock, mock)
 	mNonDev.version = "v1.0.0"
-	mNonDev.updater = m.updater
+	mNonDev.updater = mu
 
 	nonDevCmd := mNonDev.Init()
 	if nonDevCmd == nil {
@@ -2357,13 +2363,20 @@ func TestTUI_UpdateLifecycle(t *testing.T) {
 
 	downloadCalled := false
 	restartCalled := false
+	var gotRelease *UpdateRelease
 
 	m.updater = &mockUpdater{
 		checkFunc: func(ctx context.Context, currentVersion string) (*UpdateRelease, error) {
-			return &UpdateRelease{Version: "v1.5.0", DownloadURL: "https://example.com/bin"}, nil
+			return &UpdateRelease{
+				Version:     "v1.5.0",
+				DownloadURL: "https://example.com/bin",
+				AssetName:   "gramophile_linux_amd64",
+				ChecksumURL: "https://example.com/checksums.txt",
+			}, nil
 		},
-		downloadAndApplyFunc: func(ctx context.Context, downloadURL string, targetPath string) error {
+		downloadAndApplyFunc: func(ctx context.Context, release *UpdateRelease, targetPath string) error {
 			downloadCalled = true
+			gotRelease = release
 			return nil
 		},
 		restartFunc: func(targetPath string) error {
@@ -2380,7 +2393,12 @@ func TestTUI_UpdateLifecycle(t *testing.T) {
 	}
 
 	// 2. Test updateAvailableMsg transitions status and sets isUpdating
-	release := &UpdateRelease{Version: "v1.5.0", DownloadURL: "https://example.com/bin"}
+	release := &UpdateRelease{
+		Version:     "v1.5.0",
+		DownloadURL: "https://example.com/bin",
+		AssetName:   "gramophile_linux_amd64",
+		ChecksumURL: "https://example.com/checksums.txt",
+	}
 	newModel, cmd = m.Update(updateAvailableMsg{release: release})
 	m = newModel.(Model)
 
@@ -2398,6 +2416,18 @@ func TestTUI_UpdateLifecycle(t *testing.T) {
 	doneMsg := cmd()
 	if !downloadCalled {
 		t.Errorf("Expected downloadAndApply to be called")
+	}
+	if gotRelease == nil {
+		t.Fatalf("Expected non-nil release passed to DownloadAndApply")
+	}
+	if gotRelease.DownloadURL != release.DownloadURL {
+		t.Errorf("Expected DownloadURL %q, got %q", release.DownloadURL, gotRelease.DownloadURL)
+	}
+	if gotRelease.AssetName != release.AssetName {
+		t.Errorf("Expected AssetName %q, got %q", release.AssetName, gotRelease.AssetName)
+	}
+	if gotRelease.ChecksumURL != release.ChecksumURL {
+		t.Errorf("Expected ChecksumURL %q, got %q", release.ChecksumURL, gotRelease.ChecksumURL)
 	}
 	if !restartCalled {
 		t.Errorf("Expected restart to be called")
@@ -2424,7 +2454,7 @@ func TestTUI_UpdateLifecycle(t *testing.T) {
 	mErr := InitialModel(mock, mock, mock)
 	mErr.version = "v1.0.0"
 	mErr.updater = &mockUpdater{
-		downloadAndApplyFunc: func(ctx context.Context, downloadURL string, targetPath string) error {
+		downloadAndApplyFunc: func(ctx context.Context, release *UpdateRelease, targetPath string) error {
 			return fmt.Errorf("permission denied")
 		},
 	}
@@ -2483,6 +2513,17 @@ func TestTUI_Footer_UpdateStatuses(t *testing.T) {
 		t.Errorf("Expected dev footer 'vdev (auto-update disabled)', got %q", footer)
 	}
 
+	// 1b. VCS dev mode
+	mVCSDev := InitialModel(mock, mock, mock)
+	mVCSDev.version = "v0.0.0-dev+abc1234"
+	if footer := renderFooter(mVCSDev); !strings.Contains(footer, "v0.0.0-dev+abc1234 (auto-update disabled)") {
+		t.Errorf("Expected VCS dev footer 'v0.0.0-dev+abc1234 (auto-update disabled)', got %q", footer)
+	}
+	mVCSDev.cacheStatus = CacheStatusReady
+	if footer := renderFooter(mVCSDev); !strings.Contains(footer, "v0.0.0-dev+abc1234 (auto-update disabled) | ") || !strings.Contains(footer, "[Cache: Ready]") {
+		t.Errorf("Expected VCS dev footer with cache badge, got %q", footer)
+	}
+
 	// 2. Idle state
 	mIdle := InitialModel(mock, mock, mock)
 	mIdle.version = "v0.1561.0"
@@ -2537,6 +2578,39 @@ func TestTUI_Footer_UpdateStatuses(t *testing.T) {
 	mUpdated := newModel.(Model)
 	if footer := renderFooter(mUpdated); !strings.Contains(footer, "v0.1561.0 | Update check failed (retrying in 15m)") {
 		t.Errorf("Expected footer after updateErrorMsg to contain error message, got %q", footer)
+	}
+}
+
+func TestTUI_V1ScopeAudit(t *testing.T) {
+	mock := &mockClient{}
+	for _, cmd := range []string{"sales", "want", "wantlist", "clean", "listen", "score"} {
+		t.Run("reject_"+cmd, func(t *testing.T) {
+			m := InitialModel(mock, mock, mock)
+			m.state = StateMainApp
+			gotModel, _ := m.handleCommandInput(cmd)
+			gm := gotModel.(Model)
+			if gm.state != StateMainApp {
+				t.Errorf("expected command %q to remain in StateMainApp, got state %v", cmd, gm.state)
+			}
+			if !strings.Contains(strings.ToLower(gm.inlineErrMsg), "unknown command") {
+				t.Errorf("expected unknown command inline error for %q, got %q", cmd, gm.inlineErrMsg)
+			}
+		})
+	}
+
+	m := InitialModel(mock, mock, mock)
+	m.state = StateMainApp
+	m.showHelp = true
+	view := m.View()
+	for _, want := range []string{"locate <release_id>", "org [name]", "configure", "quit"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("expected main help view to list %q, got:\n%s", want, view)
+		}
+	}
+	for _, forbidden := range []string{"sales", "wantlist", "clean", "listen", "score"} {
+		if strings.Contains(strings.ToLower(view), forbidden) {
+			t.Errorf("expected main help view NOT to expose %q, got:\n%s", forbidden, view)
+		}
 	}
 }
 
