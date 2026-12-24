@@ -179,3 +179,163 @@ func TestOrganisationsDocV1Scope(t *testing.T) {
 		}
 	}
 }
+
+func findRepoRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Failed to get working directory: %v", err)
+	}
+	root := dir
+	for {
+		if _, err := os.Stat(filepath.Join(root, "go.mod")); err == nil {
+			return root
+		}
+		parent := filepath.Dir(root)
+		if parent == root {
+			t.Fatalf("Failed to locate workspace root starting from %s", dir)
+		}
+		root = parent
+	}
+}
+
+func TestIndexDocV1Scope(t *testing.T) {
+	root := findRepoRoot(t)
+	docPath := filepath.Join(root, "docs", "index.md")
+	data, err := os.ReadFile(docPath)
+	if err != nil {
+		t.Fatalf("Failed to read %s: %v", docPath, err)
+	}
+
+	lowerContent := strings.ToLower(string(data))
+
+	requiredPhrases := []string{
+		"gramophile",
+		"discogs",
+		"organisations",
+		"onboarding",
+	}
+	for _, phrase := range requiredPhrases {
+		if !strings.Contains(lowerContent, phrase) {
+			t.Errorf("docs/index.md is missing required v1.0 phrase %q", phrase)
+		}
+	}
+
+	forbiddenPhrases := []string{
+		"sales & pricing automation",
+		"advanced wantlist management",
+		"automate pricing when selling records",
+		"generate instructions for rearranging",
+	}
+	for _, phrase := range forbiddenPhrases {
+		if strings.Contains(lowerContent, phrase) {
+			t.Errorf("docs/index.md promotes out-of-scope non-v1 phrase %q", phrase)
+		}
+	}
+}
+
+func TestOnboardingDocV1Scope(t *testing.T) {
+	root := findRepoRoot(t)
+	docPath := filepath.Join(root, "docs", "onboarding.md")
+	data, err := os.ReadFile(docPath)
+	if err != nil {
+		t.Fatalf("Failed to read %s: %v", docPath, err)
+	}
+
+	lowerContent := strings.ToLower(string(data))
+
+	requiredPhrases := []string{
+		"gramophile",
+		"oauth",
+		"manual",
+		"waitlist",
+		"initial",
+		"sync",
+	}
+	for _, phrase := range requiredPhrases {
+		if !strings.Contains(lowerContent, phrase) {
+			t.Errorf("docs/onboarding.md is missing required v1.0 onboarding phrase %q", phrase)
+		}
+	}
+
+	forbiddenPhrases := []string{
+		"wants tracking",
+	}
+	for _, phrase := range forbiddenPhrases {
+		if strings.Contains(lowerContent, phrase) {
+			t.Errorf("docs/onboarding.md promotes out-of-scope non-v1 phrase %q", phrase)
+		}
+	}
+}
+
+func TestSyncingDocV1Scope(t *testing.T) {
+	root := findRepoRoot(t)
+	docPath := filepath.Join(root, "docs", "syncing.md")
+	data, err := os.ReadFile(docPath)
+	if err != nil {
+		t.Fatalf("Failed to read %s: %v", docPath, err)
+	}
+
+	lowerContent := strings.ToLower(string(data))
+
+	forbiddenPhrases := []string{
+		"updating a record's price",
+		"instant price updates",
+		"checking all wants",
+	}
+	for _, phrase := range forbiddenPhrases {
+		if strings.Contains(lowerContent, phrase) {
+			t.Errorf("docs/syncing.md promotes out-of-scope non-v1 phrase %q", phrase)
+		}
+	}
+}
+
+func TestReadmeV1EndUser(t *testing.T) {
+	root := findRepoRoot(t)
+	readmePath := filepath.Join(root, "README.md")
+	data, err := os.ReadFile(readmePath)
+	if err != nil {
+		t.Fatalf("Failed to read %s: %v", readmePath, err)
+	}
+
+	content := string(data)
+	lowerContent := strings.ToLower(content)
+
+	requiredExact := []string{
+		"gramophile_<os>_<arch>",
+		"gram_<os>_<arch>",
+		"checksums.txt",
+		"go install",
+		"configure org",
+		"GRAMOPHILE_HOST",
+		"gram update",
+		"gram help",
+	}
+	for _, token := range requiredExact {
+		if !strings.Contains(content, token) {
+			t.Errorf("README.md is missing required v1.0 end-user content %q", token)
+		}
+	}
+
+	requiredLower := []string{
+		"login",
+		"waitlist",
+		"locate",
+		"experimental",
+	}
+	for _, phrase := range requiredLower {
+		if !strings.Contains(lowerContent, phrase) {
+			t.Errorf("README.md is missing required v1.0 phrase %q", phrase)
+		}
+	}
+
+	forbiddenPhrases := []string{
+		"AdjustSales Queue Task Handler",
+		"ReconcileSales Protobuf Schema",
+	}
+	for _, phrase := range forbiddenPhrases {
+		if strings.Contains(content, phrase) {
+			t.Errorf("README.md still contains internal developer feature log entry %q", phrase)
+		}
+	}
+}
