@@ -143,16 +143,32 @@ func (s *Server) SetConfig(ctx context.Context, req *pb.SetConfigRequest) (*pb.S
 
 	log.Printf("got these fields: %v", fields)
 
+	storedLevel := u.GetConfig().GetUserConfig().GetUserLevel()
+
+	err = CheckAccess(storedLevel, req.GetConfig().GetCleaningConfig())
+	if err != nil {
+		return nil, err
+	}
+	err = CheckAccess(storedLevel, req.GetConfig().GetListenConfig())
+	if err != nil {
+		return nil, err
+	}
+	if req.GetConfig().GetMovingConfig() != nil {
+		err = CheckAccess(storedLevel, req.GetConfig().GetMovingConfig())
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	u.Config = req.GetConfig()
-	err = CheckAccess(u.GetConfig().GetUserConfig().GetUserLevel(), req.GetConfig().GetCleaningConfig())
-	if err != nil {
-		return nil, err
+	if u.Config != nil {
+		if u.Config.UserConfig != nil {
+			u.Config.UserConfig.UserLevel = storedLevel
+		} else if storedLevel != pb.UserConfig_USER_LEVEL_STANDARD {
+			u.Config.UserConfig = &pb.UserConfig{UserLevel: storedLevel}
+		}
 	}
-	err = CheckAccess(u.GetConfig().GetUserConfig().GetUserLevel(), req.GetConfig().GetListenConfig())
-	if err != nil {
-		return nil, err
-	}
-	// Add checks for other fields...
+
 	folders, verr := config.ValidateConfig(ctx, u, fields, u)
 	if verr != nil {
 		return nil, fmt.Errorf("bad validate: %w", verr)

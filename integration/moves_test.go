@@ -27,7 +27,10 @@ func TestMoveApplied(t *testing.T) {
 			&pbd.Folder{Name: "Limbo", Id: 125},
 		},
 		User: &pbd.User{DiscogsUserId: 123},
-		Auth: &pb.GramophileAuth{Token: "123"}})
+		Auth: &pb.GramophileAuth{Token: "123"},
+		Config: &pb.GramophileConfig{
+			UserConfig: &pb.UserConfig{UserLevel: pb.UserConfig_USER_LEVEL_BETA},
+		}})
 	if err != nil {
 		t.Fatalf("Can't init save user: %v", err)
 	}
@@ -105,7 +108,10 @@ func TestRandomMoveHappensPostIntent(t *testing.T) {
 			&pbd.Folder{Name: "Limbo", Id: 125},
 		},
 		User: &pbd.User{DiscogsUserId: 123},
-		Auth: &pb.GramophileAuth{Token: "123"}})
+		Auth: &pb.GramophileAuth{Token: "123"},
+		Config: &pb.GramophileConfig{
+			UserConfig: &pb.UserConfig{UserLevel: pb.UserConfig_USER_LEVEL_BETA},
+		}})
 	if err != nil {
 		t.Fatalf("Can't init save user: %v", err)
 	}
